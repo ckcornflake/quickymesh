@@ -63,8 +63,8 @@ Start a new pipeline. Concept art generation is queued immediately and runs in t
 | `description` | string | Yes | Plain English description of the object. |
 | `num_polys` | int | No | Target polygon count. Defaults to the ship class budget, else the `defaults.yaml` setting (8000). |
 | `input_image_path` | string | No | Absolute path to an existing image on the server. Used as a base for Gemini modification. Gemini backend only. |
-| `symmetrize` | bool | No | Apply mesh symmetrize during cleanup. Default `true` with a ship class, else `false`. |
-| `symmetry_axis` | string | No | Axis for symmetrize: `x-`, `x+`, `y-`, `y+`, `z-`, `z+`, or `hull` (the hull's left/right axis, picked from the mesh shape). Default `hull` with a ship class, else `x-`. |
+| `symmetrize` | bool | No | Apply mesh symmetrize during cleanup. Defaults to the ship class (`destroyer` and `capital`: `true`; `fighter`: `false`), else `false`. |
+| `symmetry_axis` | string | No | Axis for symmetrize: `x-`, `x+`, `y-`, `y+`, `z-`, `z+`, or `hull` (the hull's left/right axis, picked from the mesh shape). Default `hull` for `destroyer` and `capital`, else `x-`. |
 | `ship_class` | string | No | `"fighter"` (1500 triangles, 1024 texture), `"destroyer"` (5000, 2048) or `"capital"` (9000, 2048). Budgets come from `generation.ship_classes`. Any other value is a `422`. |
 | `concept_art_backend` | string | No | `"gemini"` or `"flux"` (local; FLUX.2 klein 4B by default). Default `"gemini"`. |
 
