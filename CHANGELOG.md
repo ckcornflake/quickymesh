@@ -32,6 +32,8 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 - The API server no longer starts before ComfyUI accepts connections, so queued
   tasks no longer fail at boot.
+- `python api_server.py` no longer starts two sets of worker threads, which ran
+  queued tasks twice and let two GPU jobs overlap.
 
 ## [0.1.0] — Initial public release
 

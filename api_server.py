@@ -152,8 +152,12 @@ if __name__ == "__main__":
         set_auth_enabled(True)
         log.info("Auth ENABLED via --auth-file %s", args.auth_file)
 
+    # Serve the app built above.  Handing uvicorn the "api_server:app" string
+    # would import this file a second time (it is "__main__" here) and start a
+    # second set of workers with its own GPU lock, running queued tasks twice.
+    # Only --reload needs the import string.
     uvicorn.run(
-        "api_server:app",
+        "api_server:app" if args.reload else app,
         host=args.host,
         port=args.port,
         reload=args.reload,
