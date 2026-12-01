@@ -44,8 +44,8 @@ Two backends are available for concept art generation:
 |---|---|---|
 | **Runs on** | Google Cloud API | Local GPU (Docker) |
 | **Models to download** | None | ~12.5 GB (diffusion model, Qwen3 text encoder, VAE) |
-| **VRAM required** | 0 (cloud) | @@VRAM@@ |
-| **Speed** | ~10–30 s per image | @@SPEED@@ |
+| **VRAM required** | 0 (cloud) | ~15 GB observed on a 32 GB card |
+| **Speed** | ~10–30 s per image | ~1 s per image on an RTX 5090, after a ~60 s first model load |
 | **Cost** | ~$0.07 per 1K image (~$0.13 with `gemini-3-pro-image`) | Free (electricity) |
 | **Image quality** | Excellent — follows prompts precisely | Very good |
 | **Image modification** | Yes (`modify` command) | No |
@@ -312,7 +312,7 @@ and no symmetry.
 Trellis does not give a hull the same heading on every run, so the `hull` axis
 mirrors across whichever horizontal axis is shorter (X if neither is clearly
 longer). If the mirror would cut away more than 10% of the hull's length or
-height it is skipped, with a warning in the cleanup output. A hull lying
+height it is skipped, with a warning in the server log. A hull lying
 diagonally, or one wider than it is long, needs an explicit axis or `off`.
 
 ---

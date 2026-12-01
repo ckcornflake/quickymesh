@@ -12,11 +12,14 @@ screenshot_pipeline.py.
 
 from __future__ import annotations
 
+import logging
 import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 
 from PIL import Image
+
+log = logging.getLogger(__name__)
 
 # The canonical views, in the order they appear on the review sheet.  "game" is
 # the game's high camera angle.
@@ -140,6 +143,10 @@ class BlenderScreenshotWorker(ScreenshotWorker):
                 f"Blender cleanup exited 0 but did not produce: {output_path}\n"
                 f"Blender stderr: {result.stderr[-2000:]}"
             )
+        # Surface the script's warnings (e.g. a skipped hull mirror) in the log.
+        for line in result.stdout.splitlines():
+            if line.strip().startswith("WARNING:"):
+                log.warning("Blender cleanup of %s: %s", mesh_path, line.strip())
         return output_path
 
     def take_screenshots(

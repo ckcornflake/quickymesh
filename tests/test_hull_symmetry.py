@@ -3,10 +3,14 @@ Mirror-plane choice for ship hulls (blender_scripts/hull_symmetry.py).
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+
+from src.workers.screenshot import BlenderScreenshotWorker
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "blender_scripts"))
 
@@ -24,6 +28,18 @@ def test_extents():
 ])
 def test_mirrors_across_the_shorter_horizontal_axis(size, axis):
     assert hull_mirror_axis(size) == axis
+
+
+def test_skipped_mirror_is_logged(tmp_path, caplog):
+    output = tmp_path / "cleaned.glb"
+    output.write_bytes(b"glb")
+    stdout = "[cleanup] Done.\n  WARNING: mirroring on 'y-' would damage the hull\n"
+    completed = subprocess.CompletedProcess([], 0, stdout, "")
+    with patch("subprocess.run", return_value=completed):
+        BlenderScreenshotWorker(Path("blender")).cleanup_mesh(
+            tmp_path / "in.glb", output, symmetrize=True, symmetry_axis="hull",
+        )
+    assert "would damage the hull" in caplog.text
 
 
 class TestDamageGuard:
