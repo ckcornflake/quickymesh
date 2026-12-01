@@ -3,7 +3,6 @@ Preview-render framing (blender_scripts/framing.py) and the game-camera view.
 """
 from __future__ import annotations
 
-import ast
 import math
 import subprocess
 import sys
@@ -17,19 +16,10 @@ from src.workers.screenshot import DEFAULT_VIEWS, BlenderScreenshotWorker
 _SCRIPTS = Path(__file__).parent.parent / "blender_scripts"
 sys.path.insert(0, str(_SCRIPTS))
 
-from framing import bbox_corners, frame_camera  # noqa: E402
+from framing import VIEW_ANGLES, bbox_corners, frame_camera  # noqa: E402
 
 _FOV = 39.6   # Blender's default 50 mm camera
 _MARGIN = 0.08
-
-
-def _view_angles() -> dict:
-    """VIEW_ANGLES from screenshot.py, which cannot be imported without bpy."""
-    tree = ast.parse((_SCRIPTS / "screenshot.py").read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "VIEW_ANGLES":
-            return ast.literal_eval(node.value)
-    raise AssertionError("VIEW_ANGLES not found")
 
 
 def _sub(a, b):
@@ -87,7 +77,7 @@ _SHAPES = {
 @pytest.mark.parametrize("view", DEFAULT_VIEWS)
 def test_every_view_fills_the_frame_without_clipping(shape, view):
     points = _SHAPES[shape]
-    azimuth, elevation = _view_angles()[view]
+    azimuth, elevation = VIEW_ANGLES[view]
     location, target = frame_camera(points, azimuth, elevation, _FOV, _MARGIN)
     assert _extent(points, location, target) == pytest.approx(1.0 - _MARGIN, abs=1e-6)
 
@@ -98,7 +88,7 @@ def test_target_is_the_bounding_box_centre():
 
 
 def test_game_view_is_high_and_behind():
-    azimuth, elevation = _view_angles()["game"]
+    azimuth, elevation = VIEW_ANGLES["game"]
     location, target = frame_camera(_SHAPES["long_hull"], azimuth, elevation, _FOV)
     dx, dy, dz = _sub(location, target)
     assert dy > 0 and dx == pytest.approx(0.0, abs=1e-9)   # the "back" side

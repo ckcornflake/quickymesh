@@ -32,7 +32,7 @@ import argparse
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from framing import frame_camera  # noqa: E402
+from framing import VIEW_ANGLES, frame_camera  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -55,23 +55,6 @@ def parse_args():
     parser.add_argument("--matcap",     action="store_true", help="Clay/matcap shading")
     parser.add_argument("--hdri",       action="store_true", help="PBR env lighting")
     return parser.parse_args(argv)
-
-
-# ---------------------------------------------------------------------------
-# View definitions: (azimuth_deg, elevation_deg)
-# ---------------------------------------------------------------------------
-
-VIEW_ANGLES = {
-    "front":        (0,    15),
-    "back":         (180,  15),
-    "top":          (0,    88),
-    "bottom":       (0,   -88),
-    "perspective":  (35,   30),
-    "perspective2": (-145, 25),
-    # The game's high camera.
-    # Azimuth 180 is the "back" side of the review sheet.
-    "game":         (180,  55),
-}
 
 
 # ---------------------------------------------------------------------------

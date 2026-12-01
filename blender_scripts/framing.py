@@ -7,6 +7,19 @@ Coordinates are Blender's: Z is up, azimuth 0 looks along +Y.
 
 import math
 
+# Review views: (azimuth_deg, elevation_deg)
+VIEW_ANGLES = {
+    "front":        (0,    15),
+    "back":         (180,  15),
+    "top":          (0,    88),
+    "bottom":       (0,   -88),
+    "perspective":  (35,   30),
+    "perspective2": (-145, 25),
+    # The game's high camera.
+    # Azimuth 180 is the "back" side of the review sheet.
+    "game":         (180,  55),
+}
+
 
 def camera_direction(azimuth_deg: float, elevation_deg: float) -> tuple:
     """Unit vector pointing from the look-at target towards the camera."""
