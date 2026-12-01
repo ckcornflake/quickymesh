@@ -8,6 +8,9 @@ Usage
     python api_server.py --auth-file users.yaml   # enable bearer-token auth
     uvicorn api_server:app --reload               # dev mode
 
+Only one server may run per host: it takes a host-wide lock before starting
+any workers and refuses to start if another server holds it.
+
 Auth is OFF by default — every request is treated as a local admin user.
 This is the right default for single-user / localhost setups.  Pass
 ``--auth-file PATH`` to enable bearer-token auth backed by a users.yaml file.
@@ -27,6 +30,7 @@ configure_logging()
 
 from src.broker import Broker
 from src.config import config
+from src.instance_lock import AlreadyRunning, acquire_instance_lock
 from src.agent.pipeline_agent import PipelineAgent
 from src.api.app import create_app
 from src.vram_arbiter import VRAMArbiter
@@ -83,10 +87,7 @@ def build_app(*, auth_file: str | None = None):
         arbiter=arbiter,
     )
 
-    screenshot_worker = BlenderScreenshotWorker(
-        blender_path=config.blender_path,
-        game_camera_elevation=config.game_camera_elevation,
-    )
+    screenshot_worker = BlenderScreenshotWorker(blender_path=config.blender_path)
 
     agent = PipelineAgent(
         broker=broker,
@@ -116,6 +117,34 @@ def build_app(*, auth_file: str | None = None):
     return app
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="quickymesh API server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--reload", action="store_true",
+                        help="Not supported here; use `uvicorn api_server:app --reload`")
+    parser.add_argument(
+        "--auth-file",
+        default=None,
+        help="Path to users.yaml.  If supplied, bearer-token auth is enabled. "
+             "Default is no auth (all requests treated as local admin).",
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    _args = _parse_args()
+    if _args.reload:
+        raise SystemExit(
+            "--reload would start a second set of workers in the reloader "
+            "process. Run `uvicorn api_server:app --reload` instead."
+        )
+
+try:
+    _instance_lock = acquire_instance_lock()
+except AlreadyRunning as exc:
+    raise SystemExit(str(exc)) from None
+
 # Build the app at module level so `uvicorn api_server:app` works.
 # Honour QUICKYMESH_AUTH_FILE so module-level loading still respects auth.
 app = build_app(auth_file=os.environ.get("QUICKYMESH_AUTH_FILE"))
@@ -133,33 +162,19 @@ if not os.environ.get("QUICKYMESH_AUTH_FILE") and os.environ.get("API_KEY"):
 if __name__ == "__main__":
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="quickymesh API server")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--reload", action="store_true", help="Enable hot reload (dev only)")
-    parser.add_argument(
-        "--auth-file",
-        default=None,
-        help="Path to users.yaml.  If supplied, bearer-token auth is enabled. "
-             "Default is no auth (all requests treated as local admin).",
-    )
-    args = parser.parse_args()
-
-    if args.auth_file:
+    if _args.auth_file:
         # Apply to the already-built module-level app.
         from src.api.auth import load_users, set_auth_enabled
-        load_users(args.auth_file)
+        load_users(_args.auth_file)
         set_auth_enabled(True)
-        log.info("Auth ENABLED via --auth-file %s", args.auth_file)
+        log.info("Auth ENABLED via --auth-file %s", _args.auth_file)
 
     # Serve the app built above.  Handing uvicorn the "api_server:app" string
     # would import this file a second time (it is "__main__" here) and start a
     # second set of workers with its own GPU lock, running queued tasks twice.
-    # Only --reload needs the import string.
     uvicorn.run(
-        "api_server:app" if args.reload else app,
-        host=args.host,
-        port=args.port,
-        reload=args.reload,
+        app,
+        host=_args.host,
+        port=_args.port,
         log_config=None,  # use our logging_config instead of uvicorn's default
     )

@@ -134,17 +134,22 @@ def _vertex_points(meshes: list) -> list:
 
 def apply_hull_symmetrize(meshes: list) -> None:
     """
-    Mirror a hull left to right, choosing the axis from its shape.  The mirror
-    is undone if it would cut away much of the hull's length or height.
+    Mirror a hull left to right, choosing the axis from its shape.  Nothing is
+    mirrored if the shape has no clear long axis, and the mirror is undone if it
+    would cut away much of the hull.
     """
     before = extents(_vertex_points(meshes))
     axis = hull_mirror_axis(before)
+    if axis is None:
+        print("  WARNING: hull has no clear long axis; "
+              "mesh left unsymmetrized (set an explicit symmetry axis)")
+        return
     originals = [obj.data.copy() for obj in meshes]
 
     apply_symmetrize(meshes, axis)
 
     points = _vertex_points(meshes)
-    if not points or damages_hull(before, extents(points), axis):
+    if not points or damages_hull(before, extents(points)):
         for obj, original in zip(meshes, originals):
             obj.data = original
         print(f"  WARNING: mirroring on '{axis}' would damage the hull; "

@@ -91,10 +91,8 @@ class BlenderScreenshotWorker(ScreenshotWorker):
         self,
         blender_path: Path,
         repo_root: Path | None = None,
-        game_camera_elevation: float = 55.0,
     ):
         self._blender = Path(blender_path)
-        self._game_camera_elevation = game_camera_elevation
         # If repo_root not supplied, infer from this file's location (src/workers/ → repo root)
         self._script = (
             Path(repo_root) if repo_root else Path(__file__).parent.parent.parent
@@ -173,7 +171,6 @@ class BlenderScreenshotWorker(ScreenshotWorker):
             "--prefix",     "review",
             "--views",      ",".join(views),
             "--resolution", str(resolution),
-            "--game_elevation", str(self._game_camera_elevation),
             "--hdri" if use_hdri else "--matcap",
         ]
 

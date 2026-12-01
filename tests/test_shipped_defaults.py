@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from src.concept_art_pipeline import build_prompt
 from src.config import Config
 from src.workers.concept_art import _inject_flux_params
 
@@ -32,8 +33,9 @@ def test_gemini_models(cfg):
     "white seamless background", "no ground", "no cast shadow", "no scenery",
     "fully in frame",
 ])
-def test_concept_art_suffix(cfg, phrase):
-    assert phrase in cfg.background_suffix
+def test_concept_art_prompt_asks_for_a_clean_isolated_object(cfg, phrase):
+    # The prompt the concept art workers receive.
+    assert phrase in build_prompt("a light fighter", cfg.background_suffix)
 
 
 @pytest.mark.parametrize("attr", ["workflow_generate", "workflow_texture"])
@@ -61,9 +63,21 @@ class TestLocalConceptModel:
         with pytest.raises(ValueError, match="Unknown local_concept_model"):
             cfg.workflow_flux_generate
 
-    def test_klein_workflow_loads_no_dev_weights(self, cfg):
-        text = cfg.workflow_flux_generate.read_text(encoding="utf-8")
-        assert "flux1" not in text
+    def test_klein_workflow_loads_only_the_apache_weights(self, cfg):
+        # The three Apache-2.0 files `download_models.sh flux` fetches.
+        loaders = {
+            n["class_type"]: n["inputs"]
+            for n in _nodes(cfg.workflow_flux_generate)
+            if "Loader" in n["class_type"]
+        }
+        assert {
+            kind: next(v for k, v in inputs.items() if k.endswith("_name"))
+            for kind, inputs in loaders.items()
+        } == {
+            "UNETLoader": "flux-2-klein-4b-fp8.safetensors",
+            "CLIPLoader": "qwen_3_4b.safetensors",
+            "VAELoader": "flux2-vae.safetensors",
+        }
 
     def test_klein_node_links_resolve(self, cfg):
         workflow = json.loads(cfg.workflow_flux_generate.read_text(encoding="utf-8"))

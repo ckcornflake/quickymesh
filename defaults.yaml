@@ -30,9 +30,6 @@ generation:
       texture_size: 2048
       symmetrize: true
       symmetry_axis: "hull"
-  # Elevation (degrees above the board plane) of the "game" review render: a
-  # high, angled top-down view from behind the hull.
-  game_camera_elevation: 55
   # Thumbnail size (px) for review sheet cells
   review_sheet_thumb_size: 256
   # Size (px) of the 3D HTML preview viewport

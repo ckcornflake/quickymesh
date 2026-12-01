@@ -105,11 +105,10 @@ def test_game_view_is_high_and_behind():
     assert math.degrees(math.atan2(dz, math.hypot(dx, dy))) == pytest.approx(55.0)
 
 
-def test_worker_renders_game_view_at_configured_elevation(tmp_path):
-    worker = BlenderScreenshotWorker(Path("blender"), game_camera_elevation=62.0)
+def test_worker_renders_game_view(tmp_path):
+    worker = BlenderScreenshotWorker(Path("blender"))
     completed = subprocess.CompletedProcess([], 0, "", "")
     with patch("subprocess.run", return_value=completed) as run:
         worker.take_screenshots(tmp_path / "m.glb", tmp_path / "out")
     cmd = run.call_args.args[0]
-    assert cmd[cmd.index("--game_elevation") + 1] == "62.0"
     assert "game" in cmd[cmd.index("--views") + 1].split(",")

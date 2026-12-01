@@ -183,6 +183,11 @@ left in the queue survive a restart.
 ports, so a second container cannot run alongside the first. Running `start`
 from another checkout of this repo *replaces* the running container. To share a
 GPU between several users or scripts, point them all at the same API server.
+A natively run `python api_server.py` holds a host-wide lock
+(`quickymesh.lock` in the system temp directory) and refuses to start while
+another one holds it. For hot reload use `uvicorn api_server:app --reload`;
+`python api_server.py --reload` refuses to start, because it would run two sets
+of workers.
 
 Watch startup logs with:
 
@@ -286,7 +291,6 @@ All defaults live in `defaults.yaml`. Key settings and their environment overrid
 | `generation.num_concept_arts` | `4` | `NUM_CONCEPT_ARTS` |
 | `generation.num_polys` | `8000` | `NUM_POLYS` |
 | `generation.ship_classes` | see [Ship classes](#ship-classes) | — |
-| `generation.game_camera_elevation` | `55` | — |
 | `generation.local_concept_model` | `flux2_klein` | `LOCAL_CONCEPT_MODEL` |
 | `gemini.model` | `gemini-3.1-flash-image` | `GEMINI_MODEL` |
 | `output.root` | `pipeline_root/` | `OUTPUT_ROOT` |
@@ -310,10 +314,11 @@ Pipelines without a class use `num_polys`, the texturing workflow's texture size
 and no symmetry.
 
 Trellis does not give a hull the same heading on every run, so the `hull` axis
-mirrors across whichever horizontal axis is shorter (X if neither is clearly
-longer). If the mirror would cut away more than 10% of the hull's length or
-height it is skipped, with a warning in the server log. A hull lying
-diagonally, or one wider than it is long, needs an explicit axis or `off`.
+mirrors across the shorter horizontal axis when the longer one is at least 1.5
+times as long. Otherwise (a hull lying diagonally, or a fighter whose wingspan
+is close to or above its length) nothing is mirrored and the server log carries
+a warning; set an explicit axis for such hulls. The mirror is also skipped, with
+a warning, if it would cut away more than 10% of the hull along any axis.
 
 ---
 

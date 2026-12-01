@@ -95,10 +95,6 @@ class Config:
         return classes[ship_class]
 
     @property
-    def game_camera_elevation(self) -> float:
-        return float(self._data["generation"].get("game_camera_elevation", 55.0))
-
-    @property
     def local_concept_model(self) -> str:
         # An empty env var (as passed through docker-compose) means "not set".
         return os.getenv("LOCAL_CONCEPT_MODEL") or self._data["generation"].get(

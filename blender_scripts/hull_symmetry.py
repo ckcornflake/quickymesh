@@ -9,10 +9,12 @@ come out along X or along Y.  A fixed mirror axis then sometimes cuts across the
 length of the ship, so the axis is picked from the mesh itself.
 """
 
-# Horizontal extents closer than this ratio have no clear long axis.
-_AMBIGUOUS_RATIO = 1.1
-# A left/right mirror leaves length and height alone; losing more than this
-# fraction of either means the plane was wrong.
+# The longer horizontal extent counts as the hull's length only when it is at
+# least this many times the shorter one.  Below that the heading is unclear: a
+# fighter whose wingspan is close to or above its length could lie either way.
+_LENGTH_RATIO = 1.5
+# A left/right mirror leaves the hull's size alone; losing more than this
+# fraction of any extent means the plane was wrong.
 _MAX_SHRINK = 0.10
 
 
@@ -21,22 +23,22 @@ def extents(points) -> tuple:
     return tuple(max(c) - min(c) for c in zip(*points))
 
 
-def hull_mirror_axis(size) -> str:
+def hull_mirror_axis(size) -> str | None:
     """
-    The symmetry axis ("x-" or "y-") that mirrors a hull left to right.
+    The symmetry axis ("x-" or "y-") that mirrors a hull left to right, or
+    None if neither horizontal axis is clearly the hull's length.
 
-    The mirror runs across the shorter horizontal axis.  If neither axis is
-    clearly longer, X is used (a hull heading towards the front view).  The
-    negative half is kept: it faces the front view when the hull lies along X.
+    The mirror runs across the shorter horizontal axis.  The negative half is
+    kept: it faces the front view when the hull lies along X.
     """
     x, y, _ = size
-    return "y-" if x > y * _AMBIGUOUS_RATIO else "x-"
+    if x > y * _LENGTH_RATIO:
+        return "y-"
+    if y > x * _LENGTH_RATIO:
+        return "x-"
+    return None
 
 
-def damages_hull(before, after, axis: str) -> bool:
-    """True if mirroring on `axis` cut away much of the hull's length or height."""
-    along_hull = 1 if axis.startswith("x") else 0
-    return any(
-        after[i] < before[i] * (1.0 - _MAX_SHRINK)
-        for i in (along_hull, 2)
-    )
+def damages_hull(before, after) -> bool:
+    """True if a mirror cut away much of the hull along any axis."""
+    return any(a < b * (1.0 - _MAX_SHRINK) for b, a in zip(before, after))

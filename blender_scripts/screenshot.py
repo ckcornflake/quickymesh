@@ -7,7 +7,7 @@ Run via BlenderScreenshotWorker (never directly):
         --output_dir ./screenshots/ \
         --prefix  review \
         --views   front,back,top,bottom,perspective,perspective2,game \
-        --game_elevation 55 \
+\
         --resolution 1024 \
         --matcap          (clay shading, for untextured mesh)
         --hdri            (PBR env lighting, for textured mesh)
@@ -16,8 +16,9 @@ Exit code 0 = success.  Each rendered view is saved as:
     {output_dir}/{prefix}_{view_name}.png
 
 Every camera is framed to the mesh's bounding box.  The "game" view looks
-down from the "back" side at --game_elevation degrees.  (Trellis does not give
-every mesh the same heading, so that side is not always a hull's stern.)
+down from the "back" side at 55 degrees, the game's camera angle.  (Trellis
+does not give every mesh the same heading, so that side is not always a hull's
+stern.)
 
 Note: mesh cleanup (shade-smooth, symmetrize) is handled by cleanup.py and
 runs before this script.  This script renders the mesh as-is.
@@ -50,7 +51,6 @@ def parse_args():
     parser.add_argument("--output_dir", required=True,  help="Directory for rendered PNGs")
     parser.add_argument("--prefix",     default="review")
     parser.add_argument("--views",      default="front,back,top,bottom,perspective,perspective2,game")
-    parser.add_argument("--game_elevation", type=float, default=55.0)
     parser.add_argument("--resolution", type=int, default=1024)
     parser.add_argument("--matcap",     action="store_true", help="Clay/matcap shading")
     parser.add_argument("--hdri",       action="store_true", help="PBR env lighting")
@@ -68,7 +68,7 @@ VIEW_ANGLES = {
     "bottom":       (0,   -88),
     "perspective":  (35,   30),
     "perspective2": (-145, 25),
-    # The game's high camera.  Elevation is overridden by --game_elevation.
+    # The game's high camera.
     # Azimuth 180 is the "back" side of the review sheet.
     "game":         (180,  55),
 }
@@ -254,8 +254,6 @@ def main():
             print(f"WARNING: Unknown view '{view_name}', skipping.")
             continue
         az, el = VIEW_ANGLES[view_name]
-        if view_name == "game":
-            el = args.game_elevation
         cam = add_camera(f"Cam_{view_name}", points, azimuth_deg=az, elevation_deg=el)
         out = os.path.join(args.output_dir, f"{args.prefix}_{view_name}.png")
         render_view(cam, out, args.resolution)
