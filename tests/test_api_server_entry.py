@@ -4,9 +4,13 @@ server may run per host.
 """
 from __future__ import annotations
 
+import json
 import runpy
+import socket
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -17,7 +21,11 @@ import src.api.auth
 import src.instance_lock
 import src.logging_config
 from src.agent.pipeline_agent import PipelineAgent
-from src.instance_lock import AlreadyRunning, acquire_instance_lock
+from src.instance_lock import (
+    AlreadyRunning,
+    acquire_instance_lock,
+    quickymesh_answering,
+)
 
 _REPO = Path(__file__).parent.parent
 _SERVER = _REPO / "api_server.py"
@@ -33,6 +41,11 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(src.logging_config, "configure_logging", lambda *a, **k: None)
     monkeypatch.setattr(src.api.auth, "_auth_enabled", False, raising=False)
     monkeypatch.setattr(src.instance_lock, "LOCK_PATH", tmp_path / "quickymesh.lock")
+    probed: list = []
+    monkeypatch.setattr(
+        src.instance_lock, "quickymesh_answering",
+        lambda port: probed.append(port) or port in run.answering,
+    )
 
     started: list = []
     served: list = []
@@ -43,6 +56,8 @@ def server(tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "argv", ["api_server.py", *args])
         runpy.run_path(str(_SERVER), run_name="__main__")
 
+    run.answering = set()
+    run.probed = probed
     run.started = started
     run.served = served
     run.lock_path = tmp_path / "quickymesh.lock"
@@ -71,6 +86,68 @@ def test_second_server_is_refused_before_any_workers_start(server):
     finally:
         held.close()
     assert server.started == [] and server.served == []
+
+
+@pytest.mark.parametrize("args,answering", [
+    ((), 8000),                      # e.g. the Docker container's published port
+    (("--port", "8001"), 8001),
+    (("--port", "8001"), 8000),
+])
+def test_server_answering_on_a_probed_port_is_refused(server, args, answering):
+    server.answering = {answering}
+    with pytest.raises(SystemExit, match=f"already answering on port {answering}"):
+        server(*args)
+    assert server.started == [] and server.served == []
+
+
+def test_probes_the_default_and_the_configured_port(server):
+    server("--port", "8001")
+    assert sorted(server.probed) == [8000, 8001]
+    assert len(server.started) == 1
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _serve_openapi(title: str):
+    body = json.dumps({"openapi": "3.1.0", "info": {"title": title}}).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/openapi.json" else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+class TestPortProbe:
+    def test_running_quickymesh_api_is_found(self):
+        # The title FastAPI publishes for quickymesh (src/api/app.py).
+        httpd = _serve_openapi("quickymesh API")
+        try:
+            assert quickymesh_answering(httpd.server_address[1])
+        finally:
+            httpd.shutdown()
+
+    def test_some_other_service_is_not_quickymesh(self):
+        httpd = _serve_openapi("Some Other API")
+        try:
+            assert not quickymesh_answering(httpd.server_address[1])
+        finally:
+            httpd.shutdown()
+
+    def test_closed_port_is_not_quickymesh(self):
+        assert not quickymesh_answering(_free_port())
 
 
 class TestInstanceLock:

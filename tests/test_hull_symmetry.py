@@ -51,8 +51,12 @@ def test_skipped_mirror_is_logged(tmp_path, caplog):
 
 
 class TestDamageGuard:
-    def test_slightly_narrower_or_wider_hull_is_accepted(self):
-        assert not damages_hull((0.42, 1.0, 0.37), (0.40, 1.0, 0.37))
+    def test_trimming_a_one_sided_artefact_is_accepted(self):
+        # A bulge on +Y is replaced by the mirrored -Y side: width 0.50 -> 0.42.
+        assert not damages_hull((1.0, 0.50, 0.40), (1.0, 0.42, 0.40))
+        assert not damages_hull((0.50, 1.0, 0.40), (0.42, 1.0, 0.40))
+
+    def test_wider_hull_is_accepted(self):
         assert not damages_hull((1.0, 0.40, 0.40), (1.0, 0.55, 0.39))
 
     def test_lost_height_is_rejected(self):
@@ -60,15 +64,15 @@ class TestDamageGuard:
         assert damages_hull((1.0, 0.40, 0.40), (1.0, 0.40, 0.16))
 
     @pytest.mark.parametrize("before,after", [
-        ((0.4, 1.0, 0.4), (0.4, 0.7, 0.4)),   # length lost along Y
-        ((1.0, 0.4, 0.4), (0.7, 0.4, 0.4)),   # length lost along X
+        ((0.4, 1.0, 0.4), (0.4, 0.5, 0.4)),   # half the length lost along Y
+        ((1.0, 0.4, 0.4), (0.5, 0.4, 0.4)),   # half the length lost along X
     ])
     def test_lost_length_is_rejected(self, before, after):
         assert damages_hull(before, after)
 
     @pytest.mark.parametrize("before,after", [
-        ((0.42, 1.0, 0.37), (0.25, 1.0, 0.37)),   # x- mirror kept the thin side
+        ((0.42, 1.0, 0.37), (0.20, 1.0, 0.37)),   # x- mirror kept the thin side
         ((1.0, 0.40, 0.40), (1.0, 0.20, 0.40)),   # y- mirror kept the thin side
     ])
-    def test_lost_width_on_the_mirrored_axis_is_rejected(self, before, after):
+    def test_kept_the_thin_side_is_rejected(self, before, after):
         assert damages_hull(before, after)

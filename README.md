@@ -183,11 +183,15 @@ left in the queue survive a restart.
 ports, so a second container cannot run alongside the first. Running `start`
 from another checkout of this repo *replaces* the running container. To share a
 GPU between several users or scripts, point them all at the same API server.
-A natively run `python api_server.py` holds a host-wide lock
-(`quickymesh.lock` in the system temp directory) and refuses to start while
-another one holds it. For hot reload use `uvicorn api_server:app --reload`;
-`python api_server.py --reload` refuses to start, because it would run two sets
-of workers.
+The API server also refuses to start, before starting any workers, if another
+one is running. It takes an OS lock on a fixed file
+(`C:\ProgramData\quickymesh.lock` on Windows, `/tmp/quickymesh.lock` elsewhere),
+which catches a second server under the same OS. It also checks whether a
+quickymesh API already answers on localhost port 8000 or on its own `--port`,
+which catches the Docker container from a native server on the host. A server
+on some other port in a separate OS (a container or WSL) is not detected. For
+hot reload use `uvicorn api_server:app --reload`; `python api_server.py
+--reload` refuses to start, because it would run two sets of workers.
 
 Watch startup logs with:
 
@@ -304,7 +308,7 @@ field of that name). The class sets these defaults:
 
 | Class | Triangles | Texture | Symmetrize |
 |---|---|---|---|
-| `fighter` | 1,500 | 1024 | `hull` |
+| `fighter` | 1,500 | 1024 | off |
 | `destroyer` | 5,000 | 2048 | `hull` |
 | `capital` | 9,000 | 2048 | `hull` |
 
@@ -315,10 +319,12 @@ and no symmetry.
 
 Trellis does not give a hull the same heading on every run, so the `hull` axis
 mirrors across the shorter horizontal axis when the longer one is at least 1.5
-times as long. Otherwise (a hull lying diagonally, or a fighter whose wingspan
-is close to or above its length) nothing is mirrored and the server log carries
-a warning; set an explicit axis for such hulls. The mirror is also skipped, with
-a warning, if it would cut away more than 10% of the hull along any axis.
+times as long. Otherwise (a hull lying diagonally, or one about as wide as it is
+long) nothing is mirrored and the server log carries a warning; set an explicit
+axis for such hulls. Fighters are often that wide, so their class default is no
+symmetry: pass an axis per run. The mirror is also skipped, with a warning, if
+it would cut away more than 45% of the hull along any axis (it kept the thin side
+or cut across the hull); trimming a smaller one-sided artefact is accepted.
 
 ---
 

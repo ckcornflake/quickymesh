@@ -13,9 +13,9 @@ length of the ship, so the axis is picked from the mesh itself.
 # least this many times the shorter one.  Below that the heading is unclear: a
 # fighter whose wingspan is close to or above its length could lie either way.
 _LENGTH_RATIO = 1.5
-# A left/right mirror leaves the hull's size alone; losing more than this
-# fraction of any extent means the plane was wrong.
-_MAX_SHRINK = 0.10
+# A left/right mirror may trim a one-sided artefact, but losing this fraction
+# of any extent means it kept the thin side or cut across the hull.
+_MAX_SHRINK = 0.45
 
 
 def extents(points) -> tuple:
@@ -40,5 +40,5 @@ def hull_mirror_axis(size) -> str | None:
 
 
 def damages_hull(before, after) -> bool:
-    """True if a mirror cut away much of the hull along any axis."""
+    """True if a mirror cut away about half the hull along any axis."""
     return any(a < b * (1.0 - _MAX_SHRINK) for b, a in zip(before, after))

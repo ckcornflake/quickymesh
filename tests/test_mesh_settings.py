@@ -24,9 +24,9 @@ from src.workers.trellis import MockTrellisWorker, _inject_texture_params
 
 # (class, polygons, texture size)
 _BUDGETS = [
-    ("fighter", 1500, 1024),
-    ("destroyer", 5000, 2048),
-    ("capital", 9000, 2048),
+    ("fighter", 1500, 1024, False),
+    ("destroyer", 5000, 2048, True),
+    ("capital", 9000, 2048, True),
 ]
 
 
@@ -70,15 +70,23 @@ def api(agent, cfg):
 
 
 class TestResolveMeshSettings:
-    @pytest.mark.parametrize("ship_class,polys,texture", _BUDGETS)
-    def test_class_budget_and_symmetry_defaults(self, cfg, ship_class, polys, texture):
-        assert resolve_mesh_settings(cfg, ship_class=ship_class) == {
-            "ship_class": ship_class,
-            "num_polys": polys,
-            "texture_size": texture,
-            "symmetrize": True,
-            "symmetry_axis": "hull",
-        }
+    @pytest.mark.parametrize("ship_class,polys,texture,symmetrize", _BUDGETS)
+    def test_class_budget_and_symmetry_defaults(
+        self, cfg, ship_class, polys, texture, symmetrize,
+    ):
+        settings = resolve_mesh_settings(cfg, ship_class=ship_class)
+        assert settings["ship_class"] == ship_class
+        assert settings["num_polys"] == polys
+        assert settings["texture_size"] == texture
+        assert settings["symmetrize"] is symmetrize
+        if symmetrize:
+            assert settings["symmetry_axis"] == "hull"
+
+    def test_fighter_takes_an_explicit_axis(self, cfg):
+        settings = resolve_mesh_settings(
+            cfg, ship_class="fighter", symmetrize=True, symmetry_axis="y-",
+        )
+        assert (settings["symmetrize"], settings["symmetry_axis"]) == (True, "y-")
 
     def test_no_class_keeps_previous_defaults(self, cfg):
         assert resolve_mesh_settings(cfg) == {
@@ -149,7 +157,7 @@ class TestApi:
         )
         assert resp.status_code == 201
         assert resp.json()["num_polys"] == 1500
-        assert resp.json()["symmetrize"] is True
+        assert resp.json()["symmetrize"] is False
 
     def test_2d_upload_accepts_ship_class(self, api):
         resp = api.post(

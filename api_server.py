@@ -8,8 +8,10 @@ Usage
     python api_server.py --auth-file users.yaml   # enable bearer-token auth
     uvicorn api_server:app --reload               # dev mode
 
-Only one server may run per host: it takes a host-wide lock before starting
-any workers and refuses to start if another server holds it.
+Before starting any workers the server refuses to start if another one is
+running: it takes an OS lock on a fixed file (seen by servers under the same
+OS) and probes localhost on port 8000 and on its own --port for a quickymesh
+API (which catches the Docker container's published port).
 
 Auth is OFF by default — every request is treated as a local admin user.
 This is the right default for single-user / localhost setups.  Pass
@@ -30,7 +32,12 @@ configure_logging()
 
 from src.broker import Broker
 from src.config import config
-from src.instance_lock import AlreadyRunning, acquire_instance_lock
+from src.instance_lock import (
+    DEFAULT_PORT,
+    AlreadyRunning,
+    acquire_instance_lock,
+    refuse_if_running,
+)
 from src.agent.pipeline_agent import PipelineAgent
 from src.api.app import create_app
 from src.vram_arbiter import VRAMArbiter
@@ -120,7 +127,7 @@ def build_app(*, auth_file: str | None = None):
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="quickymesh API server")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--reload", action="store_true",
                         help="Not supported here; use `uvicorn api_server:app --reload`")
     parser.add_argument(
@@ -142,6 +149,9 @@ if __name__ == "__main__":
 
 try:
     _instance_lock = acquire_instance_lock()
+    refuse_if_running(
+        {DEFAULT_PORT, _args.port} if __name__ == "__main__" else {DEFAULT_PORT}
+    )
 except AlreadyRunning as exc:
     raise SystemExit(str(exc)) from None
 
