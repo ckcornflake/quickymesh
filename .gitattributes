@@ -1,0 +1,2 @@
+# Scripts run inside Linux containers: always check out with LF.
+*.sh text eol=lf

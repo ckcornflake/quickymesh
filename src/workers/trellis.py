@@ -59,10 +59,12 @@ class TrellisWorker(ABC):
         mesh_path: Path,
         dest_dir: Path,
         job_id: str,
+        texture_size: int | None = None,
     ) -> Path:
         """
         Run the Trellis texturing workflow using `image_path` as the
-        reference and `mesh_path` as the untextured input.
+        reference and `mesh_path` as the untextured input.  `texture_size`
+        overrides the workflow's texture atlas resolution when given.
 
         Returns the path to the textured GLB inside `dest_dir`.
         """
@@ -169,6 +171,7 @@ class ComfyUITrellisWorker(TrellisWorker):
         mesh_path: Path,
         dest_dir: Path,
         job_id: str,
+        texture_size: int | None = None,
     ) -> Path:
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -192,6 +195,7 @@ class ComfyUITrellisWorker(TrellisWorker):
                 glb_path=server_glb,
                 seed=seed,
                 filename_prefix=f"{job_id}_tex",
+                texture_size=texture_size,
             )
 
             if self._arbiter and self._arbiter.holder_changed(self):
@@ -265,11 +269,17 @@ class MockTrellisWorker(TrellisWorker):
         mesh_path: Path,
         dest_dir: Path,
         job_id: str,
+        texture_size: int | None = None,
     ) -> Path:
         if self._fail_on_texture:
             raise RuntimeError("MockTrellisWorker: simulated texture_mesh failure")
         self.texture_calls.append(
-            {"image_path": image_path, "mesh_path": mesh_path, "job_id": job_id}
+            {
+                "image_path": image_path,
+                "mesh_path": mesh_path,
+                "job_id": job_id,
+                "texture_size": texture_size,
+            }
         )
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -320,6 +330,7 @@ def _inject_texture_params(
     glb_path: str,
     seed: int,
     filename_prefix: str,
+    texture_size: int | None = None,
 ) -> dict:
     wf = copy.deepcopy(workflow)
     for node in wf.values():
@@ -336,6 +347,8 @@ def _inject_texture_params(
 
         elif ct == "Trellis2MeshTexturingMultiView":
             inp["seed"] = seed
+            if texture_size is not None:
+                inp["texture_size"] = texture_size
 
         elif ct == "Trellis2ExportMesh":
             inp["filename_prefix"] = f"3D/{filename_prefix}"

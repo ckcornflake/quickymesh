@@ -21,6 +21,12 @@ _REPO_ROOT = Path(__file__).parent.parent
 _DEFAULTS_PATH = _REPO_ROOT / "defaults.yaml"
 _ENV_PATH = _REPO_ROOT / ".env"
 
+# local_concept_model → ComfyUI workflow file
+_LOCAL_CONCEPT_WORKFLOWS = {
+    "flux2_klein": "flux2_klein_4b.json",
+    "flux1_dev": "flux_dev_fp8.json",
+}
+
 
 def _load_defaults(path: Path = _DEFAULTS_PATH) -> dict:
     if not path.exists():
@@ -73,6 +79,33 @@ class Config:
         return int(os.getenv("NUM_POLYS", self._data["generation"]["num_polys"]))
 
     @property
+    def ship_classes(self) -> dict:
+        """Mesh budgets per ship class, from generation.ship_classes."""
+        classes = self._data["generation"].get("ship_classes") or {}
+        return {name: dict(settings) for name, settings in classes.items()}
+
+    def ship_class_settings(self, ship_class: str) -> dict:
+        """Mesh budget for one ship class.  Raises ValueError if not configured."""
+        classes = self.ship_classes
+        if ship_class not in classes:
+            raise ValueError(
+                f"Unknown ship class '{ship_class}'. "
+                f"Configured classes: {', '.join(classes) or 'none'}"
+            )
+        return classes[ship_class]
+
+    @property
+    def game_camera_elevation(self) -> float:
+        return float(self._data["generation"].get("game_camera_elevation", 55.0))
+
+    @property
+    def local_concept_model(self) -> str:
+        # An empty env var (as passed through docker-compose) means "not set".
+        return os.getenv("LOCAL_CONCEPT_MODEL") or self._data["generation"].get(
+            "local_concept_model", "flux2_klein"
+        )
+
+    @property
     def review_sheet_thumb_size(self) -> int:
         return int(
             os.getenv(
@@ -97,7 +130,7 @@ class Config:
 
     @property
     def concept_art_image_size(self) -> int:
-        """Side length (px) for FLUX-generated concept art images."""
+        """Side length (px) for locally generated (FLUX) concept art images."""
         return int(
             os.getenv(
                 "CONCEPT_ART_IMAGE_SIZE",
@@ -193,7 +226,14 @@ class Config:
 
     @property
     def workflow_flux_generate(self) -> Path:
-        return _REPO_ROOT / "comfyui_workflows" / "flux_dev_fp8.json"
+        """Workflow for the local concept art backend (see local_concept_model)."""
+        model = self.local_concept_model
+        if model not in _LOCAL_CONCEPT_WORKFLOWS:
+            raise ValueError(
+                f"Unknown local_concept_model '{model}'. "
+                f"Options: {', '.join(_LOCAL_CONCEPT_WORKFLOWS)}"
+            )
+        return _REPO_ROOT / "comfyui_workflows" / _LOCAL_CONCEPT_WORKFLOWS[model]
 
     @property
     def workflow_controlnet_restyle(self) -> Path:

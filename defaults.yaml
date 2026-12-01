@@ -1,13 +1,37 @@
 gemini:
   # Primary image generation model (override with GEMINI_MODEL env var)
-  model: "gemini-2.5-flash-image"
-  alternative_model: "gemini-3.1-flash-image-preview"
+  model: "gemini-3.1-flash-image"
+  alternative_model: "gemini-3-pro-image"
 
 generation:
   # How many concept art images to generate per pipeline
   num_concept_arts: 4
-  # Default polygon target for Trellis mesh generation
+  # Default polygon target for Trellis mesh generation (used when a pipeline
+  # has no ship_class)
   num_polys: 8000
+  # Mesh budgets per ship class.  Choosing a class on a pipeline sets these;
+  # values sent explicitly with the request (num_polys, symmetrize,
+  # symmetry_axis) still win.  Symmetry is on by default because ship hulls are
+  # bilaterally symmetric.
+  ship_classes:
+    fighter:
+      num_polys: 1500
+      texture_size: 1024
+      symmetrize: true
+      symmetry_axis: "x-"
+    destroyer:
+      num_polys: 5000
+      texture_size: 2048
+      symmetrize: true
+      symmetry_axis: "x-"
+    capital:
+      num_polys: 9000
+      texture_size: 2048
+      symmetrize: true
+      symmetry_axis: "x-"
+  # Elevation (degrees above the board plane) of the "game" review render: a
+  # high, angled top-down view from behind the hull.
+  game_camera_elevation: 55
   # Thumbnail size (px) for review sheet cells
   review_sheet_thumb_size: 256
   # Size (px) of the 3D HTML preview viewport
@@ -16,8 +40,13 @@ generation:
   export_format: "glb"
   # Suffix appended to every text-only image generation prompt.
   # Trellis requires these qualities to correctly reconstruct 3D geometry.
-  background_suffix: "3/4 isometric view, three quarters lighting, plain contrasting background, 1:1 ratio"
-  # Width and height (px) for FLUX.1 [dev] generated images (must be divisible by 64).
+  background_suffix: "three-quarter top-down view, whole object centred and fully in frame, pure white seamless background, no ground, no cast shadow, no scenery, 1:1 aspect ratio"
+  # Model used by the local ("flux") concept art backend:
+  #   flux2_klein — FLUX.2 [klein] 4B, Apache-2.0 license (default)
+  #   flux1_dev   — FLUX.1 [dev] FP8, non-commercial license
+  # Override with the LOCAL_CONCEPT_MODEL env var.
+  local_concept_model: "flux2_klein"
+  # Width and height (px) for locally generated images (must be divisible by 64).
   # Does not affect Gemini — Gemini image size is determined by the model.
   concept_art_image_size: 1024
 

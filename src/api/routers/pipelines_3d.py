@@ -34,6 +34,7 @@ from src.api.models import (
     Patch3DPipelineRequest,
     RejectMeshRequest,
 )
+from src.mesh_settings import ShipClass
 from src.state import Pipeline3DState, Pipeline3DStatus
 
 log = logging.getLogger(__name__)
@@ -132,6 +133,7 @@ async def create_3d_pipeline_from_ref(
         source_concept_art_version=version,
         symmetrize=req.symmetrize,
         symmetry_axis=req.symmetry_axis,
+        ship_class=req.ship_class,
     )
     log.info(
         "3D pipeline '%s' created from 2D ref by user '%s' "
@@ -149,8 +151,9 @@ async def create_3d_pipeline_from_upload(
     user: CurrentUser,
     image: UploadFile = File(...),
     num_polys: int | None = None,
-    symmetrize: bool = False,
-    symmetry_axis: str = "x-",
+    symmetrize: bool | None = None,
+    symmetry_axis: str | None = None,
+    ship_class: ShipClass | None = None,
 ):
     """
     Start a 3D pipeline from an uploaded image file.
@@ -180,6 +183,7 @@ async def create_3d_pipeline_from_upload(
         num_polys=num_polys,
         symmetrize=symmetrize,
         symmetry_axis=symmetry_axis,
+        ship_class=ship_class,
     )
     log.info("3D pipeline '%s' created from upload by user '%s'", name_3d, user.username)
     event_bus.publish({"event": "pipeline_3d_created", "pipeline": name_3d})

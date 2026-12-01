@@ -78,6 +78,7 @@ async def get_config(request: Request, user: CurrentUser):
         "final_assets_dir": str(cfg.final_assets_dir),
         "background_suffix": cfg.background_suffix,
         "num_polys_default": cfg.num_polys,
+        "ship_classes": cfg.ship_classes,
         "num_concept_arts_default": cfg.num_concept_arts,
         "concept_art_image_size": cfg.concept_art_image_size,
         "export_format": cfg.export_format,

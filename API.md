@@ -52,6 +52,7 @@ Start a new pipeline. Concept art generation is queued immediately and runs in t
   "input_image_path": null,
   "symmetrize": false,
   "symmetry_axis": "x-",
+  "ship_class": null,
   "concept_art_backend": "gemini"
 }
 ```
@@ -60,11 +61,12 @@ Start a new pipeline. Concept art generation is queued immediately and runs in t
 |---|---|---|---|
 | `name` | string | Yes | Unique identifier, no spaces. |
 | `description` | string | Yes | Plain English description of the object. |
-| `num_polys` | int | No | Target polygon count. Defaults to `defaults.yaml` setting (8000). |
+| `num_polys` | int | No | Target polygon count. Defaults to the ship class budget, else the `defaults.yaml` setting (8000). |
 | `input_image_path` | string | No | Absolute path to an existing image on the server. Used as a base for Gemini modification. Gemini backend only. |
-| `symmetrize` | bool | No | Apply mesh symmetrize after approval. Default `false`. |
+| `symmetrize` | bool | No | Apply mesh symmetrize during cleanup. Default `true` with a ship class, else `false`. |
 | `symmetry_axis` | string | No | Axis for symmetrize: `x-`, `x+`, `y-`, `y+`, `z-`, `z+`. Default `x-`. |
-| `concept_art_backend` | string | No | `"gemini"` or `"flux"`. Default `"gemini"`. |
+| `ship_class` | string | No | `"fighter"` (1500 triangles, 1024 texture), `"destroyer"` (5000, 2048) or `"capital"` (9000, 2048). Budgets come from `generation.ship_classes`. Any other value is a `422`. |
+| `concept_art_backend` | string | No | `"gemini"` or `"flux"` (local; FLUX.2 klein 4B by default). Default `"gemini"`. |
 
 **Response:** `201 Created` — full pipeline state object (same as `GET /pipelines/{name}`).
 
@@ -209,9 +211,13 @@ Start a 3D pipeline using an existing 2D pipeline's concept art.
 | `pipeline_name` | string | Yes | Name of the source 2D pipeline. |
 | `concept_art_index` | int | Yes | 0-based index of the concept art. |
 | `concept_art_version` | string | No | Version of the concept art. |
-| `num_pol_count` | int | No | Target polygon count. |
+| `num_polys` | int | No | Target polygon count. |
 | `symmetrize` | bool | No | Apply symmetry. |
 | `symmetry_axis` | string | No | `x-`, `x+`, `y-`, `y+`, `z-`, `z+`. |
+| `ship_class` | string | No | `fighter`, `destroyer` or `capital`. |
+
+If the source 2D pipeline has a ship class, omitted settings are inherited from it
+(unless a different `ship_class` is given here).
 
 ### `POST /api/v1/3d-pipelines/from-upload` — Create from upload
 Start a 3D pipeline by uploading an image.
@@ -222,6 +228,7 @@ Start a 3D pipeline by uploading an image.
 - `num_polys`: (Optional) Target polygon count.
 - `symmetrize`: (Optional) Boolean.
 - `symmetry_axis`: (Optional) Axis.
+- `ship_class`: (Optional) `fighter`, `destroyer` or `capital`.
 
 ### `GET /api/v1/3d-pipelines` — List 3D pipelines
 Returns a list of all 3D pipelines.
@@ -371,7 +378,7 @@ Restyls a concept art image using ControlNet Canny + Juggernaut-XL. Useful for c
 
 ### `GET /api/v1/pipelines/{name}/meshes/{mesh_name}/sheet` — Review sheet
 
-Returns the mesh review sheet PNG (6-view screenshot grid).
+Returns the mesh review sheet PNG (7-view screenshot grid).
 
 **Response:** `image/png`
 

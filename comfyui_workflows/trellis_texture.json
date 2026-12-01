@@ -13,7 +13,7 @@
       "backend": "flash_attn",
       "device": "cuda",
       "offload_models": false,
-      "keep_models_loaded": true,
+      "keep_models_loaded": false,
       "low_vram": false
     }
   },

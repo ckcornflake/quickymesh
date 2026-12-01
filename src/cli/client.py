@@ -70,6 +70,20 @@ class ConnectionError(Exception):
     """Server is unreachable."""
 
 
+def _mesh_fields(
+    symmetrize: bool | None,
+    symmetry_axis: str | None,
+    ship_class: str | None,
+) -> dict[str, Any]:
+    """The mesh settings that were actually chosen (None = server default)."""
+    fields = {
+        "symmetrize": symmetrize,
+        "symmetry_axis": symmetry_axis,
+        "ship_class": ship_class,
+    }
+    return {k: v for k, v in fields.items() if v is not None}
+
+
 # ---------------------------------------------------------------------------
 # Local-state paths (preferences, token)
 # ---------------------------------------------------------------------------
@@ -308,17 +322,21 @@ class QuickymeshClient:
         description: str,
         num_polys: int | None = None,
         *,
-        symmetrize: bool = False,
-        symmetry_axis: str = "x-",
+        symmetrize: bool | None = None,
+        symmetry_axis: str | None = None,
+        ship_class: str | None = None,
         concept_art_backend: str = "gemini",
     ) -> dict:
-        """Create a 2D pipeline without a base image (JSON variant)."""
+        """
+        Create a 2D pipeline without a base image (JSON variant).
+
+        Settings left as None take the ship class (or server) default.
+        """
         payload = {
             "name": name,
             "description": description,
             "num_polys": num_polys,
-            "symmetrize": symmetrize,
-            "symmetry_axis": symmetry_axis,
+            **_mesh_fields(symmetrize, symmetry_axis, ship_class),
             "concept_art_backend": concept_art_backend,
         }
         return self._request("POST", "/pipelines", json=payload).json()
@@ -330,8 +348,9 @@ class QuickymeshClient:
         image_path: str | Path,
         num_polys: int | None = None,
         *,
-        symmetrize: bool = False,
-        symmetry_axis: str = "x-",
+        symmetrize: bool | None = None,
+        symmetry_axis: str | None = None,
+        ship_class: str | None = None,
         concept_art_backend: str = "gemini",
     ) -> dict:
         """Create a 2D pipeline with an uploaded base image (multipart variant)."""
@@ -341,8 +360,7 @@ class QuickymeshClient:
         data: dict[str, Any] = {
             "name": name,
             "description": description,
-            "symmetrize": "true" if symmetrize else "false",
-            "symmetry_axis": symmetry_axis,
+            **_mesh_fields(symmetrize, symmetry_axis, ship_class),
             "concept_art_backend": concept_art_backend,
         }
         if num_polys is not None:
@@ -462,14 +480,14 @@ class QuickymeshClient:
         *,
         concept_art_version: int | None = None,
         num_polys: int | None = None,
-        symmetrize: bool = False,
-        symmetry_axis: str = "x-",
+        symmetrize: bool | None = None,
+        symmetry_axis: str | None = None,
+        ship_class: str | None = None,
     ) -> dict:
         body: dict[str, Any] = {
             "pipeline_name": source_2d_pipeline,
             "concept_art_index": concept_art_index,
-            "symmetrize": symmetrize,
-            "symmetry_axis": symmetry_axis,
+            **_mesh_fields(symmetrize, symmetry_axis, ship_class),
         }
         if concept_art_version is not None:
             body["concept_art_version"] = concept_art_version
@@ -483,16 +501,16 @@ class QuickymeshClient:
         image_path: str | Path,
         num_polys: int | None = None,
         *,
-        symmetrize: bool = False,
-        symmetry_axis: str = "x-",
+        symmetrize: bool | None = None,
+        symmetry_axis: str | None = None,
+        ship_class: str | None = None,
     ) -> dict:
         image_path = Path(image_path)
         if not image_path.exists():
             raise FileNotFoundError(f"Image not found: {image_path}")
         params: dict[str, Any] = {
             "name": name,
-            "symmetrize": "true" if symmetrize else "false",
-            "symmetry_axis": symmetry_axis,
+            **_mesh_fields(symmetrize, symmetry_axis, ship_class),
         }
         if num_polys is not None:
             params["num_polys"] = num_polys

@@ -18,8 +18,11 @@ from pathlib import Path
 
 from PIL import Image
 
-# The 6 canonical views, in the order they appear on the review sheet
-DEFAULT_VIEWS = ["front", "back", "top", "bottom", "perspective", "perspective2"]
+# The canonical views, in the order they appear on the review sheet.  "game" is
+# the game's high camera angle.
+DEFAULT_VIEWS = [
+    "front", "back", "top", "bottom", "perspective", "perspective2", "game",
+]
 
 # Blender script, relative to repo root
 _SCRIPT_REL = "blender_scripts/screenshot.py"
@@ -65,7 +68,7 @@ class ScreenshotWorker(ABC):
         mesh_path:   Path to the .glb (or .obj/.blend) to render.
         output_dir:  Directory to save rendered PNGs.
         use_hdri:    True for PBR/textured review; False for clay/matcap.
-        views:       Subset of DEFAULT_VIEWS to render.  Defaults to all 6.
+        views:       Subset of DEFAULT_VIEWS to render.  Defaults to all of them.
         resolution:  Square render resolution in pixels.
 
         Returns list of Paths to the rendered PNG files (in view order).
@@ -81,8 +84,14 @@ class ScreenshotWorker(ABC):
 class BlenderScreenshotWorker(ScreenshotWorker):
     """Runs Blender in --background mode to render the screenshots."""
 
-    def __init__(self, blender_path: Path, repo_root: Path | None = None):
+    def __init__(
+        self,
+        blender_path: Path,
+        repo_root: Path | None = None,
+        game_camera_elevation: float = 55.0,
+    ):
         self._blender = Path(blender_path)
+        self._game_camera_elevation = game_camera_elevation
         # If repo_root not supplied, infer from this file's location (src/workers/ → repo root)
         self._script = (
             Path(repo_root) if repo_root else Path(__file__).parent.parent.parent
@@ -157,6 +166,7 @@ class BlenderScreenshotWorker(ScreenshotWorker):
             "--prefix",     "review",
             "--views",      ",".join(views),
             "--resolution", str(resolution),
+            "--game_elevation", str(self._game_camera_elevation),
             "--hdri" if use_hdri else "--matcap",
         ]
 
@@ -209,6 +219,7 @@ class MockScreenshotWorker(ScreenshotWorker):
         (120, 80,  60),   # bottom — brown-grey
         (120, 100, 60),   # perspective
         (60, 120, 120),   # perspective2
+        (120, 60, 100),   # game
     ]
 
     def __init__(self, fail: bool = False, image_size: int = 64):

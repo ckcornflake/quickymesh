@@ -131,6 +131,10 @@ class GeminiConceptArtWorker(ConceptArtWorker):
 
         for candidate in response.candidates:
             for part in candidate.content.parts:
+                # Gemini 3 image models can include interim "thought" images
+                # ahead of the finished one.
+                if getattr(part, "thought", None) is True:
+                    continue
                 if part.inline_data is not None:
                     data = part.inline_data.data
                     # SDK may return base64 string or raw bytes
@@ -169,16 +173,17 @@ class GeminiConceptArtWorker(ConceptArtWorker):
 
 
 # ---------------------------------------------------------------------------
-# FLUX.1 [dev] implementation via ComfyUI
+# Local FLUX implementation via ComfyUI
 # ---------------------------------------------------------------------------
 
 
 class FluxComfyUIConceptArtWorker(ConceptArtWorker):
     """
-    Generates concept art using FLUX.1 [dev] FP8 running in ComfyUI.
+    Generates concept art using a local FLUX model running in ComfyUI.
 
-    Requires the flux1-dev-fp8.safetensors checkpoint to be installed in
-    ComfyUI's models/checkpoints directory and ComfyUI to be running.
+    The model is whatever `workflow_path` loads — FLUX.2 [klein] 4B by default,
+    or FLUX.1 [dev] FP8 (see Config.workflow_flux_generate).  Its files must be
+    installed in ComfyUI's models directory and ComfyUI must be running.
 
     Image modification is not supported — modify_image() raises NotImplementedError.
 
@@ -228,7 +233,7 @@ class FluxComfyUIConceptArtWorker(ConceptArtWorker):
 
     def modify_image(self, image_bytes: bytes, instruction: str) -> bytes:
         raise NotImplementedError(
-            "FLUX.1 [dev] does not support image modification. "
+            "The local FLUX backend does not support image modification. "
             "Use 'regenerate' to create a new image from scratch."
         )
 
@@ -365,12 +370,14 @@ def _inject_flux_params(
         inp = node.get("inputs", {})
         if ct == "CLIPTextEncode" and inp.get("text") == "__PROMPT__":
             inp["text"] = prompt
-        elif ct == "EmptySD3LatentImage":
+        elif ct in ("EmptySD3LatentImage", "EmptyFlux2LatentImage", "Flux2Scheduler"):
             inp["width"] = image_size
             inp["height"] = image_size
         elif ct == "KSampler":
             inp["seed"] = seed
             inp["control_after_generate"] = "fixed"
+        elif ct == "RandomNoise":
+            inp["noise_seed"] = seed
         elif ct == "SaveImage":
             inp["filename_prefix"] = job_id
     return wf

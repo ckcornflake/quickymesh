@@ -85,6 +85,7 @@ def build_app(*, auth_file: str | None = None):
 
     screenshot_worker = BlenderScreenshotWorker(
         blender_path=config.blender_path,
+        game_camera_elevation=config.game_camera_elevation,
     )
 
     agent = PipelineAgent(

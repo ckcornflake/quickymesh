@@ -251,28 +251,68 @@ def _idle_menu(client, ui, cfg, session) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _ask_polys_and_symmetry(ui, cfg) -> tuple[int | None, bool, str]:
+def _ask_mesh_settings(ui, cfg) -> dict:
     """
-    Prompt for target polygon count and symmetry axis.  Shared by
+    Prompt for ship class, target polygon count and symmetry axis.  Shared by
     `_start_new_pipeline` (2D→3D) and `_start_3d_pipeline_from_file` (3D only).
 
-    Returns (num_polys, symmetrize, symmetry_axis).  Blank symmetry input means
-    off; any valid axis enables symmetry with that axis.
+    Returns keyword arguments for the client's create calls: num_polys,
+    symmetrize, symmetry_axis and, if a class was chosen, ship_class.
+
+    Without a ship class, blank symmetry input means off.  With one, blank
+    input keeps the class default (symmetrize and symmetry_axis are None) and
+    'off' disables symmetry.
     """
-    default_polys = cfg.get("num_polys_default")
+    classes = cfg.get("ship_classes") or {}
+    ship_class = None
+    if classes:
+        raw = ui.ask(
+            f"Ship class ({', '.join(classes)}; leave blank if not a ship hull):"
+        ).strip().lower()
+        if raw in classes:
+            ship_class = raw
+        elif raw:
+            ui.inform(f"Unknown ship class '{raw}' — continuing without one.")
+    budget = classes.get(ship_class) or {}
+
+    default_polys = budget.get("num_polys") or cfg.get("num_polys_default")
     polys_str = ui.ask(
         f"Target polygon count (Enter for default {default_polys}):"
     ).strip()
     num_polys = int(polys_str) if polys_str.isdigit() else None
 
+    if ship_class:
+        if budget.get("symmetrize"):
+            default_desc = budget.get("symmetry_axis", "x-")
+        else:
+            default_desc = "off"
+        blank_help = (
+            f"  Enter an axis, 'off', or leave blank for the {ship_class} "
+            f"default ({default_desc}):"
+        )
+    else:
+        blank_help = "  Enter an axis to enable, or leave blank to skip:"
     sym_raw = ui.ask(
         "Symmetrize mesh after generation?\n"
         f"  Options: {', '.join(_SYM_OPTIONS)}\n"
-        "  Enter an axis to enable, or leave blank to skip:"
+        + blank_help
     ).strip().lower()
+
     if sym_raw in _SYM_OPTIONS:
-        return num_polys, True, sym_raw
-    return num_polys, False, "x-"
+        symmetrize, symmetry_axis = True, sym_raw
+    elif ship_class and sym_raw != "off":
+        symmetrize, symmetry_axis = None, None
+    else:
+        symmetrize, symmetry_axis = False, "x-"
+
+    settings = {
+        "num_polys": num_polys,
+        "symmetrize": symmetrize,
+        "symmetry_axis": symmetry_axis,
+    }
+    if ship_class:
+        settings["ship_class"] = ship_class
+    return settings
 
 
 # ---------------------------------------------------------------------------
@@ -293,8 +333,8 @@ def _start_new_pipeline(client, ui, cfg) -> None:
         "Choose concept art generator:\n"
         "  1. Gemini Flash  — requires API key, small cost per image, "
         "very accurate results, can use an existing image as a base\n"
-        "  2. FLUX.1 [dev]  — runs locally via ComfyUI, ~25 GB models, "
-        "~16 GB VRAM, less accurate\n"
+        "  2. Local FLUX    — FLUX.2 [klein] 4B by default, runs via ComfyUI, "
+        "~16 GB models, less accurate\n"
         f"Default: {default_backend}"
     )
     choice = ui.ask("Enter 1 or 2 (Enter to keep default):").strip()
@@ -346,21 +386,19 @@ def _start_new_pipeline(client, ui, cfg) -> None:
         ui.inform("Cancelled.")
         return
 
-    num_polys, symmetrize, symmetry_axis = _ask_polys_and_symmetry(ui, cfg)
+    settings = _ask_mesh_settings(ui, cfg)
 
     # Create via appropriate endpoint
     try:
         if input_image_path is not None:
             client.create_pipeline_from_upload(
                 name, description, input_image_path,
-                num_polys=num_polys, symmetrize=symmetrize,
-                symmetry_axis=symmetry_axis, concept_art_backend=backend,
+                **settings, concept_art_backend=backend,
             )
         else:
             client.create_pipeline(
-                name, description, num_polys,
-                symmetrize=symmetrize, symmetry_axis=symmetry_axis,
-                concept_art_backend=backend,
+                name, description, settings.pop("num_polys"),
+                **settings, concept_art_backend=backend,
             )
     except ConflictError as e:
         ui.inform(f"Could not create pipeline: {e.detail}")
@@ -395,12 +433,11 @@ def _start_3d_pipeline_from_file(client, ui, cfg) -> None:
             break
         ui.inform(f"File not found: {p}\nPlease try again, or leave blank to cancel.")
 
-    num_polys, symmetrize, symmetry_axis = _ask_polys_and_symmetry(ui, cfg)
+    settings = _ask_mesh_settings(ui, cfg)
 
     try:
         result = client.create_3d_pipeline_from_upload(
-            short_name, image_path, num_polys=num_polys,
-            symmetrize=symmetrize, symmetry_axis=symmetry_axis,
+            short_name, image_path, **settings,
         )
     except ConflictError as e:
         ui.inform(f"Could not create 3D pipeline: {e.detail}")

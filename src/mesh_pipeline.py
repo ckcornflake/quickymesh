@@ -91,6 +91,7 @@ def run_mesh_texturing(
         mesh_path=Path(state.mesh_path),
         dest_dir=mesh_dir,
         job_id=state.name,
+        texture_size=state.texture_size,
     )
     state.textured_mesh_path = str(textured_glb)
     state.status = Pipeline3DStatus.TEXTURE_DONE

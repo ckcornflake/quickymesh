@@ -6,6 +6,31 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+### Added
+
+- `ship_class` (`fighter` / `destroyer` / `capital`) on pipelines, setting polygon
+  budget, texture size and symmetry.
+- A high game-camera view in the mesh review renders.
+- FLUX.2 klein 4B (Apache-2.0) local concept art workflow.
+
+### Changed
+
+- The local concept art backend uses FLUX.2 klein 4B by default; FLUX.1-dev
+  remains selectable with `LOCAL_CONCEPT_MODEL=flux1_dev`. Run
+  `download_models.sh flux` to get the new weights.
+- Default Gemini model is `gemini-3.1-flash-image`; the alternative is
+  `gemini-3-pro-image`.
+- The concept art prompt suffix asks for a white seamless background with no
+  ground, shadow or scenery and the whole object in frame.
+- Review cameras are framed to the mesh's bounding box.
+- ComfyUI starts with `--disable-pinned-memory`, and the Trellis workflows no
+  longer keep models loaded.
+
+### Fixed
+
+- The API server no longer starts before ComfyUI accepts connections, so queued
+  tasks no longer fail at boot.
+
 ## [0.1.0] — Initial public release
 
 First public release of quickymesh — a local AI pipeline that turns text prompts or
