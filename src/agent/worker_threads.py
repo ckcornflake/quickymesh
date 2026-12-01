@@ -87,15 +87,15 @@ class _BaseWorkerThread(threading.Thread):
     ) -> None:
         super().__init__(daemon=daemon)
         self._broker = broker
-        self._stop = stop_event
+        self._stop_event = stop_event
         self._poll = poll_interval
 
     def run(self) -> None:
         log.debug("%s started", self.__class__.__name__)
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             task = self._broker.claim_next(self.task_types, self.workflow_types)
             if task is None:
-                self._stop.wait(self._poll)
+                self._stop_event.wait(self._poll)
                 continue
             log.info("Claimed task %d (%s / %s)", task.id, task.pipeline_name, task.task_type)
             try:

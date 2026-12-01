@@ -26,6 +26,7 @@ from src.api.models import (
     OkResponse,
     PatchPipelineRequest,
 )
+from src.mesh_settings import ShipClass
 from src.state import PipelineState, PipelineStatus, Pipeline3DStatus
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ async def create_pipeline(
         input_image_path=req.input_image_path,
         symmetrize=req.symmetrize,
         symmetry_axis=req.symmetry_axis,
+        ship_class=req.ship_class,
         concept_art_backend=req.concept_art_backend,
     )
     log.info("Pipeline '%s' created by user '%s'", req.name, user.username)
@@ -99,8 +101,9 @@ async def create_pipeline_from_upload(
     name: str = Form(...),
     description: str = Form(...),
     num_polys: int | None = Form(None),
-    symmetrize: bool = Form(False),
-    symmetry_axis: str = Form("x-"),
+    symmetrize: bool | None = Form(None),
+    symmetry_axis: str | None = Form(None),
+    ship_class: ShipClass | None = Form(None),
     concept_art_backend: str = Form("gemini"),
     image: UploadFile = File(...),
 ):
@@ -136,6 +139,7 @@ async def create_pipeline_from_upload(
         input_image_path=str(img_path),
         symmetrize=symmetrize,
         symmetry_axis=symmetry_axis,
+        ship_class=ship_class,
         concept_art_backend=concept_art_backend,
     )
     log.info("Pipeline '%s' created from upload by user '%s'", name, user.username)

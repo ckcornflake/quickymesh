@@ -10,7 +10,7 @@ Optional flags:
     --hdri                           Use HDRI/PBR lighting (for textured mesh)
     --out      smoke_screenshots/    Output directory
 
-The script renders all 6 views, builds a review sheet, and generates an HTML
+The script renders all 7 views, builds a review sheet, and generates an HTML
 preview.  Open the HTML in a browser to verify the 3-D viewer works.
 
 Exit code 0 = success, 1 = failure.
@@ -62,7 +62,7 @@ def main():
 
     worker = BlenderScreenshotWorker(blender_path=blender_path, repo_root=_REPO)
 
-    print("Rendering 6 views (this takes 30–90 s)...", flush=True)
+    print("Rendering 7 views (this takes 30–90 s)...", flush=True)
     try:
         screenshots = worker.take_screenshots(
             mesh_path=mesh_path,

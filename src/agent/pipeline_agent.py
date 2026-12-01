@@ -51,8 +51,8 @@ from src.state import (
     Pipeline3DStatus,
     PipelineState,
     PipelineStatus,
-    SymmetryAxis,
 )
+from src.mesh_settings import resolve_mesh_settings
 
 log = logging.getLogger(__name__)
 
@@ -172,8 +172,9 @@ class PipelineAgent:
         num_polys: int | None = None,
         *,
         input_image_path: str | None = None,
-        symmetrize: bool = False,
-        symmetry_axis: str = "x-",
+        symmetrize: bool | None = None,
+        symmetry_axis: str | None = None,
+        ship_class: str | None = None,
         concept_art_backend: str = "gemini",
     ) -> PipelineState:
         """
@@ -182,16 +183,21 @@ class PipelineAgent:
 
         Returns the freshly created PipelineState.
         """
+        settings = resolve_mesh_settings(
+            self._cfg,
+            ship_class=ship_class,
+            num_polys=num_polys,
+            symmetrize=symmetrize,
+            symmetry_axis=symmetry_axis,
+        )
         pipeline_dir = self._cfg.pipelines_dir / name
         pipeline_dir.mkdir(parents=True, exist_ok=True)
 
         state = PipelineState(
             name=name,
             description=description,
-            num_polys=num_polys or self._cfg.num_polys,
             input_image_path=input_image_path,
-            symmetrize=symmetrize,
-            symmetry_axis=SymmetryAxis(symmetry_axis),
+            **settings,
             concept_art_backend=concept_art_backend,
             pipeline_dir=str(
                 pipeline_dir.relative_to(self._cfg.output_root)
@@ -262,8 +268,9 @@ class PipelineAgent:
         source_2d_pipeline: str | None = None,
         source_concept_art_index: int | None = None,
         source_concept_art_version: int | None = None,
-        symmetrize: bool = False,
-        symmetry_axis: str = "x-",
+        symmetrize: bool | None = None,
+        symmetry_axis: str | None = None,
+        ship_class: str | None = None,
     ) -> Pipeline3DState:
         """
         Create a new 3D pipeline directory, initial state, and enqueue
@@ -272,19 +279,32 @@ class PipelineAgent:
         `name` should follow the naming convention:
           - Derived from 2D:  "{2d_name}_{ca_index}_{ca_version}"
           - From file upload: "u_{user_name}"
+
+        Mesh settings come from resolve_mesh_settings(): when the source 2D
+        pipeline has a ship_class, settings not given here are inherited from it.
         """
+        source = (
+            self.get_pipeline_state(source_2d_pipeline)
+            if source_2d_pipeline else None
+        )
+        settings = resolve_mesh_settings(
+            self._cfg,
+            ship_class=ship_class,
+            num_polys=num_polys,
+            symmetrize=symmetrize,
+            symmetry_axis=symmetry_axis,
+            source=source,
+        )
         pipeline_dir = self._cfg.pipelines_dir / name
         pipeline_dir.mkdir(parents=True, exist_ok=True)
 
         state = Pipeline3DState(
             name=name,
             input_image_path=input_image_path,
-            num_polys=num_polys or self._cfg.num_polys,
             source_2d_pipeline=source_2d_pipeline,
             source_concept_art_index=source_concept_art_index,
             source_concept_art_version=source_concept_art_version,
-            symmetrize=symmetrize,
-            symmetry_axis=SymmetryAxis(symmetry_axis),
+            **settings,
             pipeline_dir=str(
                 pipeline_dir.relative_to(self._cfg.output_root)
             ),

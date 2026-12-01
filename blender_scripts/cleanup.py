@@ -9,7 +9,8 @@ Operations (applied in order):
   1. Shade smooth  — replaces flat per-face normals with smooth per-vertex
                      normals, eliminating the faceted look.
   2. Symmetrize    — optional; mirrors one half of the mesh across an axis
-                     to produce a perfectly symmetrical result.
+                     to produce a perfectly symmetrical result.  Axis "hull"
+                     picks the left/right axis from the mesh's shape.
   3. Export        — writes the modified mesh to --output as a GLB.
 
 Run via BlenderScreenshotWorker.cleanup_mesh() (never call directly):
@@ -17,7 +18,7 @@ Run via BlenderScreenshotWorker.cleanup_mesh() (never call directly):
     blender --background --python blender_scripts/cleanup.py -- \\
         --input   textured_mesh.glb \\
         --output  cleaned_mesh.glb \\
-        [--symmetrize] [--symmetry_axis x-|x+|y-|y+|z-|z+]
+        [--symmetrize] [--symmetry_axis x-|x+|y-|y+|z-|z+|hull]
 
 Exit code 0 = success.
 """
@@ -28,6 +29,9 @@ import os
 import math
 import argparse
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hull_symmetry import damages_hull, extents, hull_mirror_axis  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +50,7 @@ def parse_args():
     parser.add_argument("--output",  required=True, help="Path to write cleaned .glb")
     parser.add_argument("--symmetrize",    action="store_true")
     parser.add_argument("--symmetry_axis", default="x-",
-                        choices=["x-", "x+", "y-", "y+", "z-", "z+"])
+                        choices=["x-", "x+", "y-", "y+", "z-", "z+", "hull"])
     return parser.parse_args(argv)
 
 
@@ -123,6 +127,35 @@ def apply_symmetrize(meshes: list, axis_spec: str) -> None:
     print(f"  Symmetrized {len(meshes)} mesh(es) (direction={direction})")
 
 
+def _vertex_points(meshes: list) -> list:
+    """Vertex positions in the local space that symmetrize operates in."""
+    return [tuple(v.co) for obj in meshes for v in obj.data.vertices]
+
+
+def apply_hull_symmetrize(meshes: list) -> None:
+    """
+    Mirror a hull left to right, choosing the axis from its shape.  Nothing is
+    mirrored if the shape has no clear long axis, and the mirror is undone if it
+    would cut away much of the hull.
+    """
+    before = extents(_vertex_points(meshes))
+    axis = hull_mirror_axis(before)
+    if axis is None:
+        print("  WARNING: hull has no clear long axis; "
+              "mesh left unsymmetrized (set an explicit symmetry axis)")
+        return
+    originals = [obj.data.copy() for obj in meshes]
+
+    apply_symmetrize(meshes, axis)
+
+    points = _vertex_points(meshes)
+    if not points or damages_hull(before, extents(points)):
+        for obj, original in zip(meshes, originals):
+            obj.data = original
+        print(f"  WARNING: mirroring on '{axis}' would damage the hull; "
+              "mesh left unsymmetrized")
+
+
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
@@ -157,7 +190,10 @@ def main():
     apply_shade_smooth(meshes)
 
     if args.symmetrize:
-        apply_symmetrize(meshes, args.symmetry_axis)
+        if args.symmetry_axis == "hull":
+            apply_hull_symmetrize(meshes)
+        else:
+            apply_symmetrize(meshes, args.symmetry_axis)
 
     export_glb(args.output)
     print("[cleanup] Done.")

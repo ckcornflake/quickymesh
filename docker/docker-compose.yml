@@ -48,6 +48,7 @@ services:
       - ../defaults.yaml:/quickymesh/defaults.yaml
       - ../comfyui_workflows:/quickymesh/comfyui_workflows
       - ../blender_scripts:/quickymesh/blender_scripts
+      - ./comfyui-trellis/startup.sh:/startup.sh:ro
       # ---- Auth: mount users.yaml for multi-user mode (optional) ----
       # Uncomment this line if you have a users.yaml file (see users.yaml.example in repo root).
       # If absent, set API_KEY below for single-user mode.
@@ -76,6 +77,15 @@ services:
       - API_KEY=${API_KEY:-}
       # Gemini concept art backend (optional — leave blank to use FLUX only)
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # Local concept art model: flux2_klein or flux1_dev.  Blank uses
+      # generation.local_concept_model from defaults.yaml.
+      - LOCAL_CONCEPT_MODEL=${LOCAL_CONCEPT_MODEL:-}
+      # Extra ComfyUI launch flags.  Disabling pinned memory stops ComfyUI
+      # locking most of the VM's RAM.  Set to empty in docker/.env to remove.
+      - COMFYUI_EXTRA_ARGS=${COMFYUI_EXTRA_ARGS---disable-pinned-memory}
+      - COMFYUI_STARTUP_TIMEOUT=${COMFYUI_STARTUP_TIMEOUT:-600}
+    # Run through bash so the bind-mounted script needs no execute bit.
+    command: ["bash", "/startup.sh"]
     restart: unless-stopped
 
 volumes:

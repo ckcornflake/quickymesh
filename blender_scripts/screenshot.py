@@ -6,13 +6,19 @@ Run via BlenderScreenshotWorker (never directly):
         --input  model.glb \
         --output_dir ./screenshots/ \
         --prefix  review \
-        --views   front,back,top,bottom,perspective,perspective2 \
+        --views   front,back,top,bottom,perspective,perspective2,game \
+\
         --resolution 1024 \
         --matcap          (clay shading, for untextured mesh)
         --hdri            (PBR env lighting, for textured mesh)
 
 Exit code 0 = success.  Each rendered view is saved as:
     {output_dir}/{prefix}_{view_name}.png
+
+Every camera is framed to the mesh's bounding box.  The "game" view looks
+down from the "back" side at 55 degrees, the game's camera angle.  (Trellis
+does not give every mesh the same heading, so that side is not always a hull's
+stern.)
 
 Note: mesh cleanup (shade-smooth, symmetrize) is handled by cleanup.py and
 runs before this script.  This script renders the mesh as-is.
@@ -24,6 +30,9 @@ import os
 import math
 import argparse
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from framing import VIEW_ANGLES, frame_camera  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -41,25 +50,11 @@ def parse_args():
     parser.add_argument("--input",      required=True,  help="Path to .glb, .obj, or .blend")
     parser.add_argument("--output_dir", required=True,  help="Directory for rendered PNGs")
     parser.add_argument("--prefix",     default="review")
-    parser.add_argument("--views",      default="front,back,top,bottom,perspective,perspective2")
+    parser.add_argument("--views",      default="front,back,top,bottom,perspective,perspective2,game")
     parser.add_argument("--resolution", type=int, default=1024)
     parser.add_argument("--matcap",     action="store_true", help="Clay/matcap shading")
     parser.add_argument("--hdri",       action="store_true", help="PBR env lighting")
     return parser.parse_args(argv)
-
-
-# ---------------------------------------------------------------------------
-# View definitions: (azimuth_deg, elevation_deg)
-# ---------------------------------------------------------------------------
-
-VIEW_ANGLES = {
-    "front":        (0,    15),
-    "back":         (180,  15),
-    "top":          (0,    88),
-    "bottom":       (0,   -88),
-    "perspective":  (35,   30),
-    "perspective2": (-145, 25),
-}
 
 
 # ---------------------------------------------------------------------------
@@ -108,20 +103,29 @@ def setup_scene(filepath: str):
 # Camera
 # ---------------------------------------------------------------------------
 
-def add_camera(name: str, distance: float, azimuth_deg: float,
-               elevation_deg: float) -> bpy.types.Object:
-    az = math.radians(azimuth_deg)
-    el = math.radians(elevation_deg)
-    x =  distance * math.cos(el) * math.sin(az)
-    y = -distance * math.cos(el) * math.cos(az)
-    z =  distance * math.sin(el)
+def mesh_points(meshes) -> list:
+    """World-space vertex positions of all meshes."""
+    bpy.context.view_layer.update()
+    return [
+        tuple(obj.matrix_world @ vertex.co)
+        for obj in meshes
+        for vertex in obj.data.vertices
+    ]
 
+
+def add_camera(name: str, points: list, azimuth_deg: float,
+               elevation_deg: float) -> bpy.types.Object:
+    """Add a camera at the given angle, framed to the bounding box of `points`."""
     cam_data = bpy.data.cameras.new(name)
     cam_obj  = bpy.data.objects.new(name, cam_data)
     bpy.context.scene.collection.objects.link(cam_obj)
-    cam_obj.location = (x, y, z)
 
-    direction = Vector((0, 0, 0)) - Vector((x, y, z))
+    location, target = frame_camera(
+        points, azimuth_deg, elevation_deg, math.degrees(cam_data.angle),
+    )
+    cam_obj.location = location
+
+    direction = Vector(target) - Vector(location)
     rot_quat  = direction.to_track_quat("-Z", "Y")
     cam_obj.rotation_euler = rot_quat.to_euler()
     return cam_obj
@@ -225,6 +229,7 @@ def main():
     else:
         setup_matcap_lighting(meshes)
 
+    points = mesh_points(meshes)
     views = [v.strip() for v in args.views.split(",")]
     rendered = []
     for view_name in views:
@@ -232,7 +237,7 @@ def main():
             print(f"WARNING: Unknown view '{view_name}', skipping.")
             continue
         az, el = VIEW_ANGLES[view_name]
-        cam = add_camera(f"Cam_{view_name}", distance=4.0, azimuth_deg=az, elevation_deg=el)
+        cam = add_camera(f"Cam_{view_name}", points, azimuth_deg=az, elevation_deg=el)
         out = os.path.join(args.output_dir, f"{args.prefix}_{view_name}.png")
         render_view(cam, out, args.resolution)
         rendered.append(out)

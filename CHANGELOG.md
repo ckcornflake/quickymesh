@@ -6,6 +6,41 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+### Added
+
+- `ship_class` (`fighter` / `destroyer` / `capital`) on pipelines, setting polygon
+  budget, texture size and symmetry.
+- A high game-camera view in the mesh review renders.
+- Symmetry axis `hull`, the destroyer and capital default: mirrors left to
+  right whatever heading the mesh came out with, and skips the mirror (with a
+  warning) when the hull has no clear long axis. Fighters default to no
+  symmetry; pass an axis per run.
+- FLUX.2 klein 4B (Apache-2.0) local concept art workflow.
+
+### Changed
+
+- The local concept art backend uses FLUX.2 klein 4B by default; FLUX.1-dev
+  remains selectable with `LOCAL_CONCEPT_MODEL=flux1_dev`. Run
+  `download_models.sh flux` to get the new weights.
+- Default Gemini model is `gemini-3.1-flash-image`; the alternative is
+  `gemini-3-pro-image`.
+- The concept art prompt suffix asks for a white seamless background with no
+  ground, shadow or scenery and the whole object in frame.
+- Review cameras are framed to the mesh's bounding box.
+- ComfyUI starts with `--disable-pinned-memory`, and the Trellis workflows no
+  longer keep models loaded.
+
+### Fixed
+
+- The API server no longer starts before ComfyUI accepts connections, so queued
+  tasks no longer fail at boot.
+- `python api_server.py` no longer starts two sets of worker threads, which ran
+  queued tasks twice and let two GPU jobs overlap.
+- A second API server now refuses to start if it shares an OS with the first
+  (lock on a fixed file) or finds a quickymesh API answering on localhost port
+  8000 or its own port, and `python api_server.py --reload` refuses to start
+  instead of running two sets of workers; use `uvicorn api_server:app --reload`.
+
 ## [0.1.0] — Initial public release
 
 First public release of quickymesh — a local AI pipeline that turns text prompts or

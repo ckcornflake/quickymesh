@@ -155,6 +155,18 @@ class TestGeminiConceptArtWorker:
         with pytest.raises(RuntimeError, match="no image"):
             worker.generate_image("prompt")
 
+    def test_generate_image_skips_thought_images(self):
+        draft, final = _dummy_png((1, 1, 1)), _dummy_png((2, 2, 2))
+        response = _make_fake_response(final)
+        thought = MagicMock(thought=True)
+        thought.inline_data.data = draft
+        response.candidates[0].content.parts.insert(0, thought)
+        mock_client = MagicMock()
+        mock_client.models.generate_content.return_value = response
+        worker = self._make_worker(mock_client)
+
+        assert worker.generate_image("prompt") == final
+
     def test_generate_image_decodes_base64_string(self):
         import base64
         png = _dummy_png()

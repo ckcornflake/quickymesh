@@ -46,16 +46,18 @@ Walks you through creating a new pipeline:
 2. **Concept art backend:**
    ```
    1. Gemini Flash  — requires API key, small cost per image, very accurate, can use an existing image
-   2. FLUX.1 [dev]  — runs locally via ComfyUI, ~25 GB models, ~16 GB VRAM
+   2. Local FLUX    — FLUX.2 [klein] 4B by default, runs via ComfyUI, ~16 GB models
    ```
 
 3. **Base image (Gemini only)** — optionally provide a path to an existing image on disk. The AI will modify or adapt it based on your description instead of generating from scratch.
 
 4. **Description** — plain English description of the 3-D object. A background suffix is automatically appended to ensure clean Trellis background removal. You'll be told what was added.
 
-5. **Polygon count** — press Enter to use the default (8000). Higher poly counts produce more detailed meshes but take longer and use more VRAM.
+5. **Ship class** — for a ship hull, enter `fighter`, `destroyer` or `capital` to use that class's polygon budget, texture size and symmetry. Leave blank for anything else.
 
-6. **Symmetry** — optionally symmetrize the final mesh. Enter an axis (`x-`, `x+`, `y-`, `y+`, `z-`, `z+`) to enable, or leave blank to skip. Blank means no symmetrization; pick an explicit axis (e.g. `x-` to mirror the right side to the left) if you want it on.
+6. **Polygon count** — press Enter to use the default (the class budget, or 8000 without a class). Higher poly counts produce more detailed meshes but take longer and use more VRAM.
+
+7. **Symmetry** — optionally symmetrize the final mesh. Enter an axis (`x-`, `x+`, `y-`, `y+`, `z-`, `z+`, or `hull` to pick the left/right axis from the mesh) to enable. Without a ship class, blank means no symmetrization. With a ship class, blank keeps the class default (`hull` for `destroyer` and `capital`, off for `fighter`) and `off` disables it.
 
 After confirming, concept art generation queues immediately and runs in the background.
 
@@ -146,7 +148,7 @@ Enter action
 >
 ```
 
-The review sheet (6-angle screenshots) and an HTML 3-D viewer are opened automatically. Open `preview.html` in a browser for the interactive viewer if it doesn't open automatically.
+The review sheet (7-angle screenshots, the last one from the high game camera) and an HTML 3-D viewer are opened automatically. Open `preview.html` in a browser for the interactive viewer if it doesn't open automatically.
 
 **`approve`** — exports the mesh to `pipeline_root/final_game_ready_assets/` and hides the pipeline. Use `[u] Unhide` from the main menu if you want to access it again later.
 
@@ -195,6 +197,6 @@ The status line updates whenever any per-image status changes. Press `q` + Enter
 
 - **Multiple pipelines:** You can queue up as many pipelines as you want. GPU-heavy tasks (FLUX, Trellis, ControlNet restyle) run one at a time via a VRAM arbiter, and each worker type (concept art / mesh / screenshots) processes one task at a time — so in practice pipelines run mostly serially on the GPU, with a little overlap between CPU-bound screenshots and GPU-bound generation. The CLI stays responsive throughout and surfaces whichever pipeline needs attention next.
 - **Disconnect and reconnect:** The server keeps running after you exit the CLI. Reconnect later with `python main.py` and your pipelines will still be there.
-- **Check the review sheet first:** The 6-angle screenshot review sheet opens automatically. But open `preview.html` in a browser for an interactive 3-D view before approving.
+- **Check the review sheet first:** The 7-angle screenshot review sheet opens automatically. But open `preview.html` in a browser for an interactive 3-D view before approving.
 - **Reject to iterate:** Rejected meshes automatically re-queue with the same (or updated) settings. You can reject many times — there's no limit.
 - **VRAM lock:** Only one GPU-heavy task runs at a time. If Trellis is generating, FLUX concept art generation waits. This prevents out-of-memory errors.

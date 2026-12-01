@@ -72,6 +72,7 @@ class SymmetryAxis(str, Enum):
     Y_PLUS = "y+"
     Z_MINUS = "z-"
     Z_PLUS = "z+"
+    HULL = "hull"       # left/right axis picked from the mesh shape
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +109,8 @@ class PipelineState(BaseModel):
     num_polys: int
     symmetrize: bool = False
     symmetry_axis: SymmetryAxis = SymmetryAxis.X_MINUS
+    ship_class: Optional[str] = None
+    texture_size: Optional[int] = None       # None = texturing workflow default
 
     status: PipelineStatus = PipelineStatus.INITIALIZING
     hidden: bool = False
@@ -198,6 +201,8 @@ class Pipeline3DState(BaseModel):
     num_polys: int
     symmetrize: bool = False
     symmetry_axis: SymmetryAxis = SymmetryAxis.X_MINUS
+    ship_class: Optional[str] = None
+    texture_size: Optional[int] = None       # None = texturing workflow default
     hidden: bool = False
 
     status: Pipeline3DStatus = Pipeline3DStatus.QUEUED

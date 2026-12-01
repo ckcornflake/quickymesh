@@ -7,6 +7,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from src.mesh_settings import ShipClass
+
 
 # ---------------------------------------------------------------------------
 # Pipeline requests
@@ -18,8 +20,9 @@ class CreatePipelineRequest(BaseModel):
     description: str
     num_polys: Optional[int] = None
     input_image_path: Optional[str] = None
-    symmetrize: bool = False
-    symmetry_axis: str = "x-"
+    symmetrize: Optional[bool] = None
+    symmetry_axis: Optional[str] = None
+    ship_class: Optional[ShipClass] = None
     concept_art_backend: str = "gemini"
 
 
@@ -109,16 +112,18 @@ class Create3DPipelineFromRefRequest(BaseModel):
     concept_art_index: int          # 0-based CA slot index
     concept_art_version: Optional[int] = None  # defaults to current version
     num_polys: Optional[int] = None
-    symmetrize: bool = False
-    symmetry_axis: str = "x-"
+    symmetrize: Optional[bool] = None
+    symmetry_axis: Optional[str] = None
+    ship_class: Optional[ShipClass] = None
 
 
 class Create3DPipelineFromUploadRequest(BaseModel):
     """Start a 3D pipeline from a user-provided name + uploaded image."""
     name: str
     num_polys: Optional[int] = None
-    symmetrize: bool = False
-    symmetry_axis: str = "x-"
+    symmetrize: Optional[bool] = None
+    symmetry_axis: Optional[str] = None
+    ship_class: Optional[ShipClass] = None
 
 
 # ---------------------------------------------------------------------------
