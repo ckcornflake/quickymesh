@@ -11,6 +11,8 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 - `ship_class` (`fighter` / `destroyer` / `capital`) on pipelines, setting polygon
   budget, texture size and symmetry.
 - A high game-camera view in the mesh review renders.
+- Symmetry axis `hull`, the ship-class default: mirrors left to right whatever
+  heading the mesh came out with.
 - FLUX.2 klein 4B (Apache-2.0) local concept art workflow.
 
 ### Changed

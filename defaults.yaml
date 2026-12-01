@@ -12,23 +12,24 @@ generation:
   # Mesh budgets per ship class.  Choosing a class on a pipeline sets these;
   # values sent explicitly with the request (num_polys, symmetrize,
   # symmetry_axis) still win.  Symmetry is on by default because ship hulls are
-  # bilaterally symmetric.
+  # bilaterally symmetric; axis "hull" picks the left/right axis from the mesh,
+  # since the heading Trellis gives a hull varies between runs.
   ship_classes:
     fighter:
       num_polys: 1500
       texture_size: 1024
       symmetrize: true
-      symmetry_axis: "x-"
+      symmetry_axis: "hull"
     destroyer:
       num_polys: 5000
       texture_size: 2048
       symmetrize: true
-      symmetry_axis: "x-"
+      symmetry_axis: "hull"
     capital:
       num_polys: 9000
       texture_size: 2048
       symmetrize: true
-      symmetry_axis: "x-"
+      symmetry_axis: "hull"
   # Elevation (degrees above the board plane) of the "game" review render: a
   # high, angled top-down view from behind the hull.
   game_camera_elevation: 55

@@ -72,6 +72,7 @@ class SymmetryAxis(str, Enum):
     Y_PLUS = "y+"
     Z_MINUS = "z-"
     Z_PLUS = "z+"
+    HULL = "hull"       # left/right axis picked from the mesh shape
 
 
 # ---------------------------------------------------------------------------

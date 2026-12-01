@@ -300,15 +300,20 @@ field of that name). The class sets these defaults:
 
 | Class | Triangles | Texture | Symmetrize |
 |---|---|---|---|
-| `fighter` | 1,500 | 1024 | `x-` |
-| `destroyer` | 5,000 | 2048 | `x-` |
-| `capital` | 9,000 | 2048 | `x-` |
+| `fighter` | 1,500 | 1024 | `hull` |
+| `destroyer` | 5,000 | 2048 | `hull` |
+| `capital` | 9,000 | 2048 | `hull` |
 
 `num_polys`, `symmetrize` and `symmetry_axis` sent with the request override the
 class. A 3-D pipeline spawned from a classed 2-D pipeline inherits its settings.
 Pipelines without a class use `num_polys`, the texturing workflow's texture size,
-and no symmetry. Symmetrize mirrors across the mesh's X axis, which assumes the
-hull's long axis came out along Y (check the top view).
+and no symmetry.
+
+Trellis does not give a hull the same heading on every run, so the `hull` axis
+mirrors across whichever horizontal axis is shorter (X if neither is clearly
+longer). If the mirror would cut away more than 10% of the hull's length or
+height it is skipped, with a warning in the cleanup output. A hull lying
+diagonally, or one wider than it is long, needs an explicit axis or `off`.
 
 ---
 

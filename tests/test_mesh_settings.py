@@ -77,7 +77,7 @@ class TestResolveMeshSettings:
             "num_polys": polys,
             "texture_size": texture,
             "symmetrize": True,
-            "symmetry_axis": "x-",
+            "symmetry_axis": "hull",
         }
 
     def test_no_class_keeps_previous_defaults(self, cfg):
@@ -139,7 +139,7 @@ class TestApi:
         assert body["num_polys"] == 9000
         assert body["texture_size"] == 2048
         assert body["symmetrize"] is True
-        assert body["symmetry_axis"] == SymmetryAxis.X_MINUS.value
+        assert body["symmetry_axis"] == SymmetryAxis.HULL.value
 
     def test_3d_upload_accepts_ship_class(self, api):
         resp = api.post(

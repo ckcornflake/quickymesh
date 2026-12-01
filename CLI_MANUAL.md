@@ -57,7 +57,7 @@ Walks you through creating a new pipeline:
 
 6. **Polygon count** — press Enter to use the default (the class budget, or 8000 without a class). Higher poly counts produce more detailed meshes but take longer and use more VRAM.
 
-7. **Symmetry** — optionally symmetrize the final mesh. Enter an axis (`x-`, `x+`, `y-`, `y+`, `z-`, `z+`) to enable. Without a ship class, blank means no symmetrization. With a ship class, blank keeps the class default (`x-`) and `off` disables it.
+7. **Symmetry** — optionally symmetrize the final mesh. Enter an axis (`x-`, `x+`, `y-`, `y+`, `z-`, `z+`, or `hull` to pick the left/right axis from the mesh) to enable. Without a ship class, blank means no symmetrization. With a ship class, blank keeps the class default (`hull`) and `off` disables it.
 
 After confirming, concept art generation queues immediately and runs in the background.
 

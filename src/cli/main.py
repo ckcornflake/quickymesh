@@ -60,7 +60,7 @@ _WATCH_EXIT_CMD = "q"
 _WATCH_TICK = 0.1
 _WATCH_STATUS_INTERVAL = 3.0
 
-_SYM_OPTIONS = ["x-", "x+", "y-", "y+", "z-", "z+"]
+_SYM_OPTIONS = ["x-", "x+", "y-", "y+", "z-", "z+", "hull"]
 
 # 2D statuses (strings — we compare against JSON payloads, not enums)
 _S2D_REVIEW = "concept_art_review"
@@ -283,7 +283,7 @@ def _ask_mesh_settings(ui, cfg) -> dict:
 
     if ship_class:
         if budget.get("symmetrize"):
-            default_desc = budget.get("symmetry_axis", "x-")
+            default_desc = budget.get("symmetry_axis", "hull")
         else:
             default_desc = "off"
         blank_help = (

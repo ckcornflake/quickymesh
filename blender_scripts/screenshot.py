@@ -16,7 +16,8 @@ Exit code 0 = success.  Each rendered view is saved as:
     {output_dir}/{prefix}_{view_name}.png
 
 Every camera is framed to the mesh's bounding box.  The "game" view looks
-down on the hull from behind at --game_elevation degrees.
+down from the "back" side at --game_elevation degrees.  (Trellis does not give
+every mesh the same heading, so that side is not always a hull's stern.)
 
 Note: mesh cleanup (shade-smooth, symmetrize) is handled by cleanup.py and
 runs before this script.  This script renders the mesh as-is.
@@ -67,8 +68,8 @@ VIEW_ANGLES = {
     "bottom":       (0,   -88),
     "perspective":  (35,   30),
     "perspective2": (-145, 25),
-    # The game's high camera, behind the hull.  Elevation is overridden by
-    # --game_elevation.  Azimuth 180 is the "back" side of the review sheet.
+    # The game's high camera.  Elevation is overridden by --game_elevation.
+    # Azimuth 180 is the "back" side of the review sheet.
     "game":         (180,  55),
 }
 
