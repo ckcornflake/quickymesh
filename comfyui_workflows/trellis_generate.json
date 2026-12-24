@@ -4,7 +4,7 @@
     "Chain: LoadImage -> RemoveBackground (BiRefNet) -> ImageCropToMask",
     "       -> Trellis2Conditioning (DINOv3) -> Structure KSampler -> VaeDecodeStructureTrellis2",
     "       -> Trellis2ShapeStage -> Shape KSampler -> Trellis2UpsampleStage -> Upsample KSampler",
-    "       -> VaeDecodeShapeTrellis -> RemeshMesh -> DecimateMesh (to --polycount target)",
+    "       -> VaeDecodeShapeTrellis -> RemeshMesh -> DecimateMesh (to num_polys)",
     "       -> FillHoles -> MeshSmoothNormals -> SaveGLB",
     "Geometry only; texturing is performed separately in trellis_texture.json."
   ],
