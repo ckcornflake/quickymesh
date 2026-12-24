@@ -154,7 +154,7 @@ bash docker/download_models.sh restyle   # ControlNet Canny + Juggernaut-XL (~8 
 bash docker/download_models.sh trellis   # Native Trellis2 + DINOv3 + BiRefNet (~8.5 GB)
 ```
 
-> **FLUX.1-dev** (optional) requires accepting the license at [huggingface.co/black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) and logging in with `huggingface-cli login` first.
+> **FLUX.1-dev** (optional) requires accepting the license at [huggingface.co/black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) and logging in with `hf auth login` first.
 
 ### Step 4 — Start the container
 

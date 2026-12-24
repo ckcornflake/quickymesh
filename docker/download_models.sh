@@ -17,7 +17,7 @@
 # The optional FLUX.1-dev weights require a HuggingFace account and license
 # acceptance at:
 #   https://huggingface.co/black-forest-labs/FLUX.1-dev
-# Log in first:  huggingface-cli login
+# Log in first:  hf auth login
 #
 # Model destination controlled by docker/.env:
 #   TRELLIS_MODELS_DIR — mounted into the comfyui-trellis container at /app/models
@@ -37,11 +37,20 @@ TRELLIS_MODELS_DIR="${TRELLIS_MODELS_DIR:-$SCRIPT_DIR/models/trellis}"
 
 # ---- helpers ---------------------------------------------------------------
 
+# huggingface_hub 1.0 replaced huggingface-cli with hf; older installs only have
+# the former.
+HF_CLI=hf
+
 check_hf_cli() {
-  if ! command -v huggingface-cli &>/dev/null; then
-    echo "Installing huggingface_hub ..."
-    pip install -q huggingface_hub
+  if command -v hf &>/dev/null; then
+    return
   fi
+  if command -v huggingface-cli &>/dev/null; then
+    HF_CLI=huggingface-cli
+    return
+  fi
+  echo "Installing huggingface_hub ..."
+  pip install -q "huggingface_hub>=1.0"
 }
 
 hf_download() {
@@ -51,9 +60,9 @@ hf_download() {
 
   echo "  Downloading $repo${filename:+ ($filename)} ..."
   if [[ -n "$filename" ]]; then
-    huggingface-cli download "$repo" "$filename" --local-dir "$local_dir"
+    "$HF_CLI" download "$repo" "$filename" --local-dir "$local_dir"
   else
-    huggingface-cli download "$repo" --local-dir "$local_dir"
+    "$HF_CLI" download "$repo" --local-dir "$local_dir"
   fi
 }
 
