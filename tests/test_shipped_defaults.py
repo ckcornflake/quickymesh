@@ -10,6 +10,7 @@ import pytest
 from src.concept_art_pipeline import build_prompt
 from src.config import Config
 from src.workers.concept_art import _inject_flux_params
+from src.workers.trellis import _inject_generate_params, _inject_texture_params
 
 
 @pytest.fixture
@@ -39,11 +40,67 @@ def test_concept_art_prompt_asks_for_a_clean_isolated_object(cfg, phrase):
 
 
 @pytest.mark.parametrize("attr", ["workflow_generate", "workflow_texture"])
-def test_trellis_models_are_not_kept_loaded(cfg, attr):
-    loaders = [
-        n for n in _nodes(getattr(cfg, attr)) if n["class_type"] == "Trellis2LoadModel"
-    ]
-    assert [n["inputs"]["keep_models_loaded"] for n in loaders] == [False]
+def test_trellis_workflows_use_native_comfyui_nodes(cfg, attr):
+    path = getattr(cfg, attr)
+    raw = path.read_text(encoding="utf-8")
+    assert "nvdiffrast" not in raw.lower()
+    assert "nvdiffrec" not in raw.lower()
+    workflow = json.loads(raw)
+    nodes = _nodes(path)
+    legacy_types = {
+        "Trellis2LoadModel",
+        "Trellis2LoadImageWithTransparency",
+        "Trellis2MeshWithVoxelAdvancedGenerator",
+        "Trellis2SimplifyMesh",
+        "Trellis2LoadMesh",
+        "Trellis2MeshTexturingMultiView",
+        "Trellis2ExportMesh",
+    }
+    assert not any(n["class_type"] in legacy_types for n in nodes)
+    for node in nodes:
+        for value in node["inputs"].values():
+            if isinstance(value, list):
+                assert value[0] in workflow
+
+
+def test_shipped_trellis_generate_injection(cfg):
+    workflow = json.loads(cfg.workflow_generate.read_text(encoding="utf-8"))
+    result = _inject_generate_params(
+        workflow, image_name="img.png", num_polys=5000, seed=42, filename_prefix="job1",
+    )
+    nodes = [n for n in result.values() if isinstance(n, dict) and "class_type" in n]
+    assert [n["inputs"]["image"] for n in nodes if n["class_type"] == "LoadImage"] == ["img.png"]
+    assert all(n["inputs"]["seed"] == 42 for n in nodes if n["class_type"] == "KSampler")
+    assert [n["inputs"]["target_face_count"] for n in nodes if n["class_type"] == "DecimateMesh"] == [5000]
+    assert [n["inputs"]["filename_prefix"] for n in nodes if n["class_type"] == "SaveGLB"] == ["3D/job1"]
+
+
+def test_shipped_trellis_texture_injection(cfg):
+    workflow = json.loads(cfg.workflow_texture.read_text(encoding="utf-8"))
+    result = _inject_texture_params(
+        workflow,
+        image_name="img.png",
+        glb_path="job1__mesh.glb",
+        seed=77,
+        filename_prefix="job1_tex",
+        texture_size=2048,
+    )
+    nodes = [n for n in result.values() if isinstance(n, dict) and "class_type" in n]
+    assert [n["inputs"]["image"] for n in nodes if n["class_type"] == "LoadImage"] == ["img.png"]
+    assert [n["inputs"]["model_file"] for n in nodes if n["class_type"] == "Load3DAdvanced"] == ["job1__mesh.glb"]
+    assert all(n["inputs"]["seed"] == 77 for n in nodes if n["class_type"] == "KSampler")
+    assert [n["inputs"]["resolution"] for n in nodes if n["class_type"] == "UnwrapMesh"] == [2048]
+    assert [n["inputs"]["texture_size"] for n in nodes if n["class_type"] == "BakeTextureFromVoxel"] == [2048]
+    assert [n["inputs"]["filename_prefix"] for n in nodes if n["class_type"] == "SaveGLB"] == ["3D/job1_tex"]
+
+
+def test_dockerfile_has_no_nvdiffrast_or_custom_trellis2_wheels():
+    from pathlib import Path
+    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "comfyui-trellis" / "Dockerfile").read_text(encoding="utf-8")
+    lower = dockerfile.lower()
+    assert "nvdiffrast" not in lower
+    assert "nvdiffrec" not in lower
+    assert "visualbruno/comfyui-trellis2" not in lower
 
 
 class TestLocalConceptModel:

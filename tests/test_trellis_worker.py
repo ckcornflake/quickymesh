@@ -52,43 +52,37 @@ class TestMakeMinimalGlb:
 @pytest.fixture
 def generate_workflow():
     return {
-        "1": {"class_type": "Trellis2LoadModel", "inputs": {"modelname": "old", "backend": "x"}},
-        "2": {"class_type": "Trellis2LoadImageWithTransparency", "inputs": {"image": "old.png"}},
-        "4": {"class_type": "Trellis2MeshWithVoxelAdvancedGenerator", "inputs": {"seed": 0, "generate_texture_slat": True}},
-        "6": {"class_type": "Trellis2SimplifyMesh", "inputs": {"target_face_num": 8000}},
-        "10": {"class_type": "Trellis2ExportMesh", "inputs": {"filename_prefix": "old", "file_format": "obj"}},
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "trellis_2_int8_convrot.safetensors"}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": "old.png"}},
+        "13": {"class_type": "KSampler", "inputs": {"seed": 0}},
+        "18": {"class_type": "KSampler", "inputs": {"seed": 0}},
+        "23": {"class_type": "DecimateMesh", "inputs": {"target_face_count": 8000}},
+        "26": {"class_type": "SaveGLB", "inputs": {"filename_prefix": "old"}},
     }
 
 
 class TestInjectGenerateParams:
     def test_image_name_injected(self, generate_workflow):
         wf = _inject_generate_params(generate_workflow, "new.png", 5000, 42, "my_job")
-        assert wf["2"]["inputs"]["image"] == "new.png"
+        assert wf["5"]["inputs"]["image"] == "new.png"
 
     def test_num_polys_injected(self, generate_workflow):
         wf = _inject_generate_params(generate_workflow, "img.png", 5000, 42, "job")
-        assert wf["6"]["inputs"]["target_face_num"] == 5000
+        assert wf["23"]["inputs"]["target_face_count"] == 5000
 
     def test_seed_injected(self, generate_workflow):
         wf = _inject_generate_params(generate_workflow, "img.png", 8000, 999, "job")
-        assert wf["4"]["inputs"]["seed"] == 999
-
-    def test_generate_texture_slat_is_false(self, generate_workflow):
-        wf = _inject_generate_params(generate_workflow, "img.png", 8000, 0, "job")
-        assert wf["4"]["inputs"]["generate_texture_slat"] is False
+        assert wf["13"]["inputs"]["seed"] == 999
+        assert wf["18"]["inputs"]["seed"] == 999
 
     def test_filename_prefix_set(self, generate_workflow):
         wf = _inject_generate_params(generate_workflow, "img.png", 8000, 0, "myjob")
-        assert wf["10"]["inputs"]["filename_prefix"] == "3D/myjob"
-
-    def test_file_format_is_glb(self, generate_workflow):
-        wf = _inject_generate_params(generate_workflow, "img.png", 8000, 0, "job")
-        assert wf["10"]["inputs"]["file_format"] == "glb"
+        assert wf["26"]["inputs"]["filename_prefix"] == "3D/myjob"
 
     def test_does_not_mutate_original(self, generate_workflow):
         original = copy.deepcopy(generate_workflow)
         _inject_generate_params(generate_workflow, "new.png", 1000, 1, "j")
-        assert generate_workflow["2"]["inputs"]["image"] == original["2"]["inputs"]["image"]
+        assert generate_workflow["5"]["inputs"]["image"] == original["5"]["inputs"]["image"]
 
 
 # ---------------------------------------------------------------------------
@@ -99,35 +93,42 @@ class TestInjectGenerateParams:
 @pytest.fixture
 def texture_workflow():
     return {
-        "1": {"class_type": "Trellis2LoadModel", "inputs": {}},
-        "2": {"class_type": "LoadImage", "inputs": {"image": "old.png"}},
-        "4": {"class_type": "Trellis2LoadMesh", "inputs": {"glb_path": ""}},
-        "5": {"class_type": "Trellis2MeshTexturingMultiView", "inputs": {"seed": 0}},
-        "6": {"class_type": "Trellis2ExportMesh", "inputs": {"filename_prefix": "old", "file_format": "obj"}},
+        "1": {"class_type": "UNETLoader", "inputs": {}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": "old.png"}},
+        "24": {"class_type": "KSampler", "inputs": {"seed": 0}},
+        "26": {"class_type": "Load3DAdvanced", "inputs": {"model_file": ""}},
+        "28": {"class_type": "UnwrapMesh", "inputs": {"resolution": 4096}},
+        "29": {"class_type": "BakeTextureFromVoxel", "inputs": {"texture_size": 4096}},
+        "32": {"class_type": "SaveGLB", "inputs": {"filename_prefix": "old"}},
     }
 
 
 class TestInjectTextureParams:
     def test_image_name_injected(self, texture_workflow):
-        wf = _inject_texture_params(texture_workflow, "ref.png", "/path/mesh.glb", 0, "job_tex")
-        assert wf["2"]["inputs"]["image"] == "ref.png"
+        wf = _inject_texture_params(texture_workflow, "ref.png", "mesh.glb", 0, "job_tex")
+        assert wf["5"]["inputs"]["image"] == "ref.png"
 
     def test_glb_path_injected(self, texture_workflow):
-        wf = _inject_texture_params(texture_workflow, "ref.png", "/my/mesh.glb", 0, "job_tex")
-        assert wf["4"]["inputs"]["glb_path"] == "/my/mesh.glb"
+        wf = _inject_texture_params(texture_workflow, "ref.png", "my__mesh.glb", 0, "job_tex")
+        assert wf["26"]["inputs"]["model_file"] == "my__mesh.glb"
 
     def test_seed_injected(self, texture_workflow):
-        wf = _inject_texture_params(texture_workflow, "ref.png", "/m.glb", 77, "job")
-        assert wf["5"]["inputs"]["seed"] == 77
+        wf = _inject_texture_params(texture_workflow, "ref.png", "m.glb", 77, "job")
+        assert wf["24"]["inputs"]["seed"] == 77
+
+    def test_texture_size_injected(self, texture_workflow):
+        wf = _inject_texture_params(texture_workflow, "ref.png", "m.glb", 0, "job", texture_size=2048)
+        assert wf["28"]["inputs"]["resolution"] == 2048
+        assert wf["29"]["inputs"]["texture_size"] == 2048
 
     def test_filename_prefix_set(self, texture_workflow):
-        wf = _inject_texture_params(texture_workflow, "r.png", "/m.glb", 0, "myjob_tex")
-        assert wf["6"]["inputs"]["filename_prefix"] == "3D/myjob_tex"
+        wf = _inject_texture_params(texture_workflow, "r.png", "m.glb", 0, "myjob_tex")
+        assert wf["32"]["inputs"]["filename_prefix"] == "3D/myjob_tex"
 
     def test_does_not_mutate_original(self, texture_workflow):
         original = copy.deepcopy(texture_workflow)
-        _inject_texture_params(texture_workflow, "new.png", "/m.glb", 0, "j")
-        assert texture_workflow["2"]["inputs"]["image"] == original["2"]["inputs"]["image"]
+        _inject_texture_params(texture_workflow, "new.png", "m.glb", 0, "j")
+        assert texture_workflow["5"]["inputs"]["image"] == original["5"]["inputs"]["image"]
 
 
 # ---------------------------------------------------------------------------
@@ -263,19 +264,21 @@ def _write_workflow(path: Path, workflow: dict) -> None:
 
 def _sample_generate_workflow() -> dict:
     return {
-        "2": {"class_type": "Trellis2LoadImageWithTransparency", "inputs": {"image": ""}},
-        "4": {"class_type": "Trellis2MeshWithVoxelAdvancedGenerator", "inputs": {"seed": 0, "generate_texture_slat": True}},
-        "6": {"class_type": "Trellis2SimplifyMesh", "inputs": {"target_face_num": 8000}},
-        "10": {"class_type": "Trellis2ExportMesh", "inputs": {"filename_prefix": "", "file_format": "glb"}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": ""}},
+        "13": {"class_type": "KSampler", "inputs": {"seed": 0}},
+        "23": {"class_type": "DecimateMesh", "inputs": {"target_face_count": 8000}},
+        "26": {"class_type": "SaveGLB", "inputs": {"filename_prefix": ""}},
     }
 
 
 def _sample_texture_workflow() -> dict:
     return {
-        "2": {"class_type": "LoadImage", "inputs": {"image": ""}},
-        "4": {"class_type": "Trellis2LoadMesh", "inputs": {"glb_path": ""}},
-        "5": {"class_type": "Trellis2MeshTexturingMultiView", "inputs": {"seed": 0}},
-        "6": {"class_type": "Trellis2ExportMesh", "inputs": {"filename_prefix": "", "file_format": "glb"}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": ""}},
+        "24": {"class_type": "KSampler", "inputs": {"seed": 0}},
+        "26": {"class_type": "Load3DAdvanced", "inputs": {"model_file": ""}},
+        "28": {"class_type": "UnwrapMesh", "inputs": {"resolution": 4096}},
+        "29": {"class_type": "BakeTextureFromVoxel", "inputs": {"texture_size": 4096}},
+        "32": {"class_type": "SaveGLB", "inputs": {"filename_prefix": ""}},
     }
 
 
@@ -341,12 +344,12 @@ class TestComfyUITrellisWorker:
         worker.generate_mesh(img, tmp_path / "dest", num_polys=3000, job_id="myjob")
 
         submitted = mock_client.run_workflow.call_args[0][0]
-        # Find SimplifyMesh node
-        simplify = next(
+        # Find DecimateMesh node
+        decimate = next(
             v for v in submitted.values()
-            if isinstance(v, dict) and v.get("class_type") == "Trellis2SimplifyMesh"
+            if isinstance(v, dict) and v.get("class_type") == "DecimateMesh"
         )
-        assert simplify["inputs"]["target_face_num"] == 3000
+        assert decimate["inputs"]["target_face_count"] == 3000
 
     def test_generate_saves_glb_to_dest_dir(self, tmp_path):
         from PIL import Image
@@ -390,7 +393,7 @@ class TestComfyUITrellisWorker:
         submitted = mock_client.run_workflow.call_args[0][0]
         load_mesh = next(
             v for v in submitted.values()
-            if isinstance(v, dict) and v.get("class_type") == "Trellis2LoadMesh"
+            if isinstance(v, dict) and v.get("class_type") == "Load3DAdvanced"
         )
         # GLB is uploaded via ComfyUI API with a job-scoped server name so
         # different pipelines can't collide on /input (every 3D pipeline
@@ -398,4 +401,4 @@ class TestComfyUITrellisWorker:
         mock_client.upload_image.assert_any_call(
             mesh, server_name="myjob__mesh.glb",
         )
-        assert load_mesh["inputs"]["glb_path"] == "uploaded.png"
+        assert load_mesh["inputs"]["model_file"] == "uploaded.png"

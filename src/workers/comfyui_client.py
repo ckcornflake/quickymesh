@@ -2,7 +2,7 @@
 ComfyUI REST API client.
 
 Handles workflow submission, polling, and image uploads.
-Trellis2ExportMesh writes output directly to disk (not in ComfyUI history),
+SaveGLB writes output directly to disk (not in ComfyUI history),
 so callers are responsible for scanning the filesystem for output files.
 """
 

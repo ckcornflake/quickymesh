@@ -151,12 +151,10 @@ bash docker/download_models.sh
 bash docker/download_models.sh flux      # FLUX.2 klein 4B (~12.5 GB)
 bash docker/download_models.sh flux-dev  # optional: FLUX.1-dev FP8 (~17 GB, non-commercial)
 bash docker/download_models.sh restyle   # ControlNet Canny + Juggernaut-XL (~8 GB)
-bash docker/download_models.sh trellis   # Trellis2 + DINOv2 (~25 GB)
+bash docker/download_models.sh trellis   # Native Trellis2 + DINOv3 + BiRefNet (~8.5 GB)
 ```
 
 > **FLUX.1-dev** (optional) requires accepting the license at [huggingface.co/black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) and logging in with `huggingface-cli login` first.
->
-> **Trellis weights** also download automatically on first container start if you skip the `trellis` target above.
 
 ### Step 4 — Start the container
 
@@ -205,11 +203,10 @@ bash docker/build_run.sh logs
 
 ### Just want a working Trellis2 + ComfyUI?
 
-Installing Trellis2 into a native ComfyUI setup is notoriously fiddly — custom
-wheels, CUDA toolchain matching, PyTorch versions, extension dependencies, the
-lot. If you don't care about the quickymesh pipeline and just want a ComfyUI
-instance with Trellis2 working out of the box, this container is a reasonable
-way to get there:
+ComfyUI (`v0.50.0+`) includes native pure-PyTorch TRELLIS.2 support (no custom
+extension wheels or non-commercial `nvdiffrast` dependencies). If you don't care
+about the quickymesh pipeline and just want a ComfyUI instance with Trellis2
+working out of the box, this container is a reasonable way to get there:
 
 1. Follow the Docker setup above through Step 4 (you can leave `GEMINI_API_KEY`
    blank in `docker/.env`).
@@ -468,10 +465,11 @@ each of the following and make sure your use complies with its terms:
 | **FLUX.2 klein 4B** (weights) and VAE | Local concept art backend (default) | Apache-2.0 | ✅ |
 | **Qwen3-4B** (weights) | Text encoder for FLUX.2 klein | Apache-2.0 | ✅ |
 | **FLUX.1-dev** (weights) | Optional local concept art backend | FLUX.1 [dev] Non-Commercial License | ❌ Not permitted without a paid license from [Black Forest Labs](https://blackforestlabs.ai/) |
-| **Trellis / Trellis2** (weights) | 3D mesh generation | See the model card on [HuggingFace](https://huggingface.co/microsoft/TRELLIS-image-large) | Verify before commercial use |
+| **TRELLIS.2** (weights & VAEs via `Comfy-Org/TRELLIS.2`, `Comfy-Org/Pixal3D`) | 3D mesh generation & texturing | MIT | ✅ |
+| **DINOv3** (`dino_v3_L_naf_fp32.safetensors`) | Vision encoder for TRELLIS.2 conditioning | Meta DINOv3 License | ✅ (see Meta DINOv3 terms) |
+| **BiRefNet** (`Comfy-Org/BiRefNet`) | Background removal for 3D conditioning | MIT | ✅ |
 | **Juggernaut-XL** (weights) | ControlNet restyle | CreativeML Open RAIL++-M | Permitted with use-based restrictions |
 | **ControlNet Canny SDXL** (weights) | ControlNet restyle | OpenRAIL / Apache-2.0 (varies by variant) | Verify variant before use |
-| **DINOv2** (weights, used internally by Trellis) | 3D mesh generation | Apache-2.0 | ✅ |
 | **ComfyUI** | Workflow runtime in the Docker image | GPL-3.0 | ✅ (invoked as a separate process) |
 | **Blender** | Headless mesh cleanup, screenshots | GPL-3.0 | ✅ (invoked as a subprocess, not linked) |
 | **Gemini API** | Cloud concept art backend | Google API Terms of Service + Gemini additional terms | ✅ subject to Google's terms and per-request billing |
@@ -479,7 +477,8 @@ each of the following and make sure your use complies with its terms:
 
 The most important item above is **FLUX.1-dev**, which is the only dependency with
 an outright non-commercial restriction. It is not used unless you select it with
-`LOCAL_CONCEPT_MODEL=flux1_dev`.
+`LOCAL_CONCEPT_MODEL=flux1_dev`. Native ComfyUI TRELLIS.2 runs on pure PyTorch
+with zero `nvdiffrast` or `nvdiffrec_render` dependencies.
 
 This list is provided in good faith but is **not legal advice**. License terms for
 model weights in particular change over time — verify the current terms on each

@@ -6,7 +6,7 @@ ComfyUITrellisWorker    — real implementation using ComfyUIClient
 MockTrellisWorker       — deterministic stub for tests (no ComfyUI needed)
 
 Key ComfyUI behaviour to be aware of:
-  Trellis2ExportMesh writes GLB files directly to disk under
+  SaveGLB writes GLB files directly to disk under
   {comfyui_output_dir}/3D/ and does NOT register them in the ComfyUI
   history API.  Output discovery is therefore done by scanning the
   filesystem for files matching the job prefix written after job start.
@@ -307,19 +307,17 @@ def _inject_generate_params(
         ct = node.get("class_type", "")
         inp = node.get("inputs", {})
 
-        if ct == "Trellis2LoadImageWithTransparency":
+        if ct == "LoadImage":
             inp["image"] = image_name
 
-        elif ct in ("Trellis2MeshWithVoxelGenerator", "Trellis2MeshWithVoxelAdvancedGenerator"):
+        elif ct == "KSampler":
             inp["seed"] = seed
-            inp["generate_texture_slat"] = False   # geometry only
 
-        elif ct in ("Trellis2SimplifyMesh", "Trellis2SimplifyTrimesh"):
-            inp["target_face_num"] = num_polys
+        elif ct == "DecimateMesh":
+            inp["target_face_count"] = num_polys
 
-        elif ct == "Trellis2ExportMesh":
+        elif ct == "SaveGLB":
             inp["filename_prefix"] = f"3D/{filename_prefix}"
-            inp["file_format"] = "glb"
 
     return wf
 
@@ -342,17 +340,22 @@ def _inject_texture_params(
         if ct == "LoadImage":
             inp["image"] = image_name
 
-        elif ct == "Trellis2LoadMesh":
-            inp["glb_path"] = glb_path
+        elif ct == "Load3DAdvanced":
+            inp["model_file"] = glb_path
 
-        elif ct == "Trellis2MeshTexturingMultiView":
+        elif ct == "KSampler":
             inp["seed"] = seed
+
+        elif ct == "UnwrapMesh":
+            if texture_size is not None:
+                inp["resolution"] = texture_size
+
+        elif ct == "BakeTextureFromVoxel":
             if texture_size is not None:
                 inp["texture_size"] = texture_size
 
-        elif ct == "Trellis2ExportMesh":
+        elif ct == "SaveGLB":
             inp["filename_prefix"] = f"3D/{filename_prefix}"
-            inp["file_format"] = "glb"
 
     return wf
 

@@ -198,7 +198,7 @@ class TestTextureSize:
         )
         node = next(
             n for n in result.values()
-            if isinstance(n, dict) and n.get("class_type") == "Trellis2MeshTexturingMultiView"
+            if isinstance(n, dict) and n.get("class_type") == "BakeTextureFromVoxel"
         )
         assert node["inputs"]["texture_size"] == expected
 
