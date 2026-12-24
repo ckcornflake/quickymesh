@@ -6,10 +6,10 @@ ComfyUITrellisWorker    — real implementation using ComfyUIClient
 MockTrellisWorker       — deterministic stub for tests (no ComfyUI needed)
 
 Key ComfyUI behaviour to be aware of:
-  SaveGLB writes GLB files directly to disk under
-  {comfyui_output_dir}/3D/ and does NOT register them in the ComfyUI
-  history API.  Output discovery is therefore done by scanning the
-  filesystem for files matching the job prefix written after job start.
+  SaveGLB writes GLB files to {comfyui_output_dir}/3D/, which this process
+  can read directly.  Outputs are found by scanning that directory for
+  files matching the job prefix written after job start, not through the
+  ComfyUI history API.
 """
 
 from __future__ import annotations

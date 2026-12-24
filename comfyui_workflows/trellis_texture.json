@@ -254,6 +254,7 @@
     "inputs": {
       "mesh": ["28", 0],
       "voxel_colors": ["25", 0],
+      "reference_mesh": ["21", 0],
       "texture_size": 4096
     }
   },

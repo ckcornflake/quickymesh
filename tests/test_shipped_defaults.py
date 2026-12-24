@@ -143,6 +143,15 @@ class TestTrellisWorkflowsMatchComfyUI:
 
         assert shape(texture) == shape(generate)
 
+    def test_bake_projects_onto_the_shape_the_colours_were_decoded_for(self, cfg):
+        workflow = json.loads(cfg.workflow_texture.read_text(encoding="utf-8"))
+        bake = next(
+            n["inputs"] for n in _nodes(cfg.workflow_texture)
+            if n["class_type"] == "BakeTextureFromVoxel"
+        )
+        dense_shape = workflow[bake["voxel_colors"][0]]["inputs"]["shape_subdivides"][0]
+        assert bake["reference_mesh"] == [dense_shape, 0]
+
     @pytest.mark.parametrize("node_type,changes,problem", [
         ("RemeshMesh", {"sign_mode": {"sign_mode": "solid", "fill": 20.0, "qef": False}},
          "is not an option"),

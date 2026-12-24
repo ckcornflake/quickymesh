@@ -16,7 +16,7 @@ services:
   #                      and mount it (see below) for multi-user mode.
   #
   # Optional env vars:
-  #   TRELLIS_MODELS_DIR   — host path to a shared models folder (~40 GB)
+  #   TRELLIS_MODELS_DIR   — host path to a shared models folder (~29 GB)
   #                          Defaults to docker/models/trellis (populated by download_models.sh)
   # -----------------------------------------------------------------------
   comfyui-trellis:

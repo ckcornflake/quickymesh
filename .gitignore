@@ -158,7 +158,7 @@ users.yaml
 
 docker/input/
 docker/output/
-# Model weights (~40 GB, downloaded by docker/download_models.sh)
+# Model weights (~29 GB, downloaded by docker/download_models.sh)
 docker/models/
 
 # Claude Code project memory (local only)

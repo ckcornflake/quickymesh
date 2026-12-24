@@ -2,8 +2,8 @@
 ComfyUI REST API client.
 
 Handles workflow submission, polling, and image uploads.
-SaveGLB writes output directly to disk (not in ComfyUI history),
-so callers are responsible for scanning the filesystem for output files.
+run_workflow() does not return node outputs: Trellis callers scan the output
+directory for the GLB files SaveGLB writes.
 """
 
 from __future__ import annotations

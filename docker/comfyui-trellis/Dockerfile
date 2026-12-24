@@ -20,7 +20,7 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 ENV PATH="/home/comfy/.local/bin:${PATH}"
 
 # System dependencies
-# build-essential + cmake needed by some pip packages (open3d, pymeshlab) at install time
+# build-essential + cmake compile any pip package that has no prebuilt wheel
 # libx11-6 + libxi6 + libxxf86vm1 etc. needed for Blender headless rendering
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \

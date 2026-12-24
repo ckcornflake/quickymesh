@@ -33,8 +33,9 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
   non-commercial `nvdiffrast` dependency. **Upgrading:** weights no longer
   download on first run, so run `download_models.sh trellis` before starting the
   container. If you share models through `extra_model_paths.yaml`, add a
-  `background_removal` entry. A pipeline that was between meshing and texturing
-  must be submitted again.
+  `background_removal` entry. For a 3D pipeline that was between meshing and
+  texturing, delete its folder under `pipeline_root/pipelines/` and submit it
+  again; cancelling it does not free the name.
 - The Docker image uses CUDA 13.0 and PyTorch cu130, as ComfyUI v0.50.0 requires.
   The host needs NVIDIA driver 580 or newer.
 

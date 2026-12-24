@@ -30,7 +30,7 @@ Queue up as many pipelines as you want — background worker threads drain them 
 | Docker | Docker Desktop (Windows) or Docker Engine (Linux) with GPU passthrough |
 | WSL 2 | Required on Windows for Docker with NVIDIA GPU support |
 | Blender | Included in the Docker image — nothing to install on the host. |
-| Disk | **~60 GB** free for Docker image (~20 GB) + model weights (~40 GB) |
+| Disk | **~50 GB** free for Docker image (~20 GB) + model weights (~29 GB) |
 
 **Windows users:** Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and enable the WSL 2 backend. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for GPU passthrough inside Docker.
 
@@ -141,7 +141,7 @@ bash docker/build_run.sh build
 
 ### Step 3 — Download model weights
 
-Models are not bundled in the image (~40 GB total). Run once:
+Models are not bundled in the image (~29 GB total). Run once:
 
 ```bash
 # Download everything (FLUX.2 klein + restyle + Trellis)

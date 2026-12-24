@@ -5,7 +5,7 @@
 # comfyui-trellis container, so all models go into TRELLIS_MODELS_DIR.
 #
 # Run this once before starting the containers for the first time.
-# Models are large (~40 GB total) and are NOT included in the repo.
+# Models are large (~29 GB total by default) and are NOT included in the repo.
 #
 # Usage:
 #   bash docker/download_models.sh              # download everything
@@ -13,6 +13,11 @@
 #   bash docker/download_models.sh flux-dev     # FLUX.1-dev FP8 only (optional, non-commercial)
 #   bash docker/download_models.sh restyle      # ControlNet restyle models only
 #   bash docker/download_models.sh trellis      # ComfyUI native Trellis2 + DINOv3 + BiRefNet (~8.5 GB)
+#
+# The optional FLUX.1-dev weights require a HuggingFace account and license
+# acceptance at:
+#   https://huggingface.co/black-forest-labs/FLUX.1-dev
+# Log in first:  huggingface-cli login
 #
 # Model destination controlled by docker/.env:
 #   TRELLIS_MODELS_DIR — mounted into the comfyui-trellis container at /app/models

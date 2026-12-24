@@ -88,7 +88,8 @@ def run_mesh_texturing(
     if state.generation_seed is None:
         raise RuntimeError(
             f"3D pipeline '{state.name}' has no recorded generation seed, so its "
-            "mesh cannot be textured. Submit it again to generate a new mesh."
+            f"mesh cannot be textured. Delete its folder ({pipeline_dir}) and "
+            "submit it again."
         )
 
     mesh_dir = Path(pipeline_dir) / "meshes"
