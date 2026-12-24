@@ -15,10 +15,10 @@ Key ComfyUI behaviour to be aware of:
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 import logging
-import random
 import shutil
 import time
 from abc import ABC, abstractmethod
@@ -44,9 +44,11 @@ class TrellisWorker(ABC):
         dest_dir: Path,
         num_polys: int,
         job_id: str,
+        seed: int,
     ) -> Path:
         """
-        Run the Trellis mesh-generation workflow for `image_path`.
+        Run the Trellis mesh-generation workflow for `image_path`, sampling
+        with `seed`.
 
         Returns the path to the downloaded/copied untextured GLB inside
         `dest_dir`.  Raises RuntimeError after MAX_RETRIES failures.
@@ -59,12 +61,15 @@ class TrellisWorker(ABC):
         mesh_path: Path,
         dest_dir: Path,
         job_id: str,
+        seed: int,
         texture_size: int | None = None,
     ) -> Path:
         """
         Run the Trellis texturing workflow using `image_path` as the
-        reference and `mesh_path` as the untextured input.  `texture_size`
-        overrides the workflow's texture atlas resolution when given.
+        reference and `mesh_path` as the untextured input.  `seed` must be
+        the one `mesh_path` was generated with: the workflow re-samples the
+        shape and bakes its colours onto the mesh.  `texture_size` overrides
+        the workflow's texture atlas resolution when given.
 
         Returns the path to the textured GLB inside `dest_dir`.
         """
@@ -90,8 +95,6 @@ class ComfyUITrellisWorker(TrellisWorker):
         Path to trellis_generate.json.
     workflow_texture:
         Path to trellis_texture.json.
-    seed:
-        Fixed seed (int) or None for random per attempt.
     """
 
     def __init__(
@@ -100,7 +103,6 @@ class ComfyUITrellisWorker(TrellisWorker):
         comfyui_output_dir: Path,
         workflow_generate: Path,
         workflow_texture: Path,
-        seed: int | None = None,
         arbiter=None,             # VRAMArbiter | None
     ):
         self._client = client
@@ -108,7 +110,6 @@ class ComfyUITrellisWorker(TrellisWorker):
         self._output_dir = Path(comfyui_output_dir)
         self._base_generate = json.loads(Path(workflow_generate).read_text(encoding="utf-8"))
         self._base_texture = json.loads(Path(workflow_texture).read_text(encoding="utf-8"))
-        self._seed = seed
 
     # ------------------------------------------------------------------
     # Public
@@ -120,12 +121,12 @@ class ComfyUITrellisWorker(TrellisWorker):
         dest_dir: Path,
         num_polys: int,
         job_id: str,
+        seed: int,
     ) -> Path:
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         for attempt in range(1, MAX_RETRIES + 1):
-            seed = self._seed if self._seed is not None else random.randint(0, 2**31 - 1)
             log.info(f"[generate_mesh] attempt {attempt}/{MAX_RETRIES}, seed={seed}, job={job_id}")
 
             # Job-scoped server filename: different pipelines produce files
@@ -171,13 +172,14 @@ class ComfyUITrellisWorker(TrellisWorker):
         mesh_path: Path,
         dest_dir: Path,
         job_id: str,
+        seed: int,
         texture_size: int | None = None,
     ) -> Path:
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
+        mesh_digest = hashlib.sha256(Path(mesh_path).read_bytes()).hexdigest()[:12]
 
         for attempt in range(1, MAX_RETRIES + 1):
-            seed = self._seed if self._seed is not None else random.randint(0, 2**31 - 1)
             log.info(f"[texture_mesh] attempt {attempt}/{MAX_RETRIES}, seed={seed}, job={job_id}")
 
             # Job-scoped names — see generate_mesh above for rationale.
@@ -187,7 +189,7 @@ class ComfyUITrellisWorker(TrellisWorker):
             )
             server_glb = self._client.upload_image(
                 mesh_path,
-                server_name=f"{job_id}__{mesh_path.name}",
+                server_name=f"{job_id}__{mesh_digest}__{mesh_path.name}",
             )
             workflow = _inject_texture_params(
                 self._base_texture,
@@ -251,11 +253,17 @@ class MockTrellisWorker(TrellisWorker):
         dest_dir: Path,
         num_polys: int,
         job_id: str,
+        seed: int,
     ) -> Path:
         if self._fail_on_generate:
             raise RuntimeError("MockTrellisWorker: simulated generate_mesh failure")
         self.generate_calls.append(
-            {"image_path": image_path, "num_polys": num_polys, "job_id": job_id}
+            {
+                "image_path": image_path,
+                "num_polys": num_polys,
+                "job_id": job_id,
+                "seed": seed,
+            }
         )
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -269,6 +277,7 @@ class MockTrellisWorker(TrellisWorker):
         mesh_path: Path,
         dest_dir: Path,
         job_id: str,
+        seed: int,
         texture_size: int | None = None,
     ) -> Path:
         if self._fail_on_texture:
@@ -278,6 +287,7 @@ class MockTrellisWorker(TrellisWorker):
                 "image_path": image_path,
                 "mesh_path": mesh_path,
                 "job_id": job_id,
+                "seed": seed,
                 "texture_size": texture_size,
             }
         )

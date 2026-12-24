@@ -6,7 +6,7 @@ import copy
 import json
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -192,7 +192,7 @@ class TestMockTrellisWorker:
         worker = MockTrellisWorker()
         img = self._make_image(tmp_path)
         dest_dir = tmp_path / "meshes"
-        result = worker.generate_mesh(img, dest_dir, num_polys=8000, job_id="test_0")
+        result = worker.generate_mesh(img, dest_dir, num_polys=8000, job_id="test_0", seed=7)
         assert result.exists()
         assert result.suffix == ".glb"
 
@@ -200,7 +200,7 @@ class TestMockTrellisWorker:
         worker = MockTrellisWorker()
         img = self._make_image(tmp_path)
         dest_dir = tmp_path / "meshes"
-        result = worker.generate_mesh(img, dest_dir, num_polys=8000, job_id="test_0")
+        result = worker.generate_mesh(img, dest_dir, num_polys=8000, job_id="test_0", seed=7)
         assert result.parent == dest_dir
 
     def test_generate_creates_valid_glb(self, tmp_path):
@@ -208,14 +208,14 @@ class TestMockTrellisWorker:
         import trimesh
         worker = MockTrellisWorker()
         img = self._make_image(tmp_path)
-        result = worker.generate_mesh(img, tmp_path / "m", 8000, "j")
+        result = worker.generate_mesh(img, tmp_path / "m", 8000, "j", seed=7)
         data = result.read_bytes()
         assert data[:4] == b"glTF"
 
     def test_generate_records_call(self, tmp_path):
         worker = MockTrellisWorker()
         img = self._make_image(tmp_path)
-        worker.generate_mesh(img, tmp_path / "m", 5000, "job_1")
+        worker.generate_mesh(img, tmp_path / "m", 5000, "job_1", seed=7)
         assert len(worker.generate_calls) == 1
         assert worker.generate_calls[0]["num_polys"] == 5000
         assert worker.generate_calls[0]["job_id"] == "job_1"
@@ -225,7 +225,7 @@ class TestMockTrellisWorker:
         img = self._make_image(tmp_path)
         mesh = tmp_path / "mesh.glb"
         mesh.write_bytes(_make_minimal_glb())
-        result = worker.texture_mesh(img, mesh, tmp_path / "tex", "job_1")
+        result = worker.texture_mesh(img, mesh, tmp_path / "tex", "job_1", seed=7)
         assert result.exists()
         assert result.suffix == ".glb"
 
@@ -234,7 +234,7 @@ class TestMockTrellisWorker:
         img = self._make_image(tmp_path)
         mesh = tmp_path / "mesh.glb"
         mesh.write_bytes(_make_minimal_glb())
-        worker.texture_mesh(img, mesh, tmp_path / "tex", "job_1")
+        worker.texture_mesh(img, mesh, tmp_path / "tex", "job_1", seed=7)
         assert len(worker.texture_calls) == 1
         assert worker.texture_calls[0]["job_id"] == "job_1"
 
@@ -242,7 +242,7 @@ class TestMockTrellisWorker:
         worker = MockTrellisWorker(fail_on_generate=True)
         img = self._make_image(tmp_path)
         with pytest.raises(RuntimeError, match="simulated generate_mesh failure"):
-            worker.generate_mesh(img, tmp_path / "m", 8000, "j")
+            worker.generate_mesh(img, tmp_path / "m", 8000, "j", seed=7)
 
     def test_fail_on_texture(self, tmp_path):
         worker = MockTrellisWorker(fail_on_texture=True)
@@ -250,7 +250,7 @@ class TestMockTrellisWorker:
         mesh = tmp_path / "mesh.glb"
         mesh.write_bytes(_make_minimal_glb())
         with pytest.raises(RuntimeError, match="simulated texture_mesh failure"):
-            worker.texture_mesh(img, mesh, tmp_path / "tex", "j")
+            worker.texture_mesh(img, mesh, tmp_path / "tex", "j", seed=7)
 
 
 # ---------------------------------------------------------------------------
@@ -312,8 +312,8 @@ class TestComfyUITrellisWorker:
         mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
         self._place_output_glb(three_d, "test_job")
 
-        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex, seed=0)
-        worker.generate_mesh(img, tmp_path / "dest", num_polys=5000, job_id="test_job")
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+        worker.generate_mesh(img, tmp_path / "dest", num_polys=5000, job_id="test_job", seed=7)
         # Uploads are job-scoped so different pipelines can't collide on
         # ComfyUI's shared /input directory.
         mock_client.upload_image.assert_called_once_with(
@@ -328,8 +328,8 @@ class TestComfyUITrellisWorker:
         mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
         self._place_output_glb(three_d, "myjob")
 
-        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex, seed=0)
-        worker.generate_mesh(img, tmp_path / "dest", num_polys=8000, job_id="myjob")
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+        worker.generate_mesh(img, tmp_path / "dest", num_polys=8000, job_id="myjob", seed=7)
         mock_client.run_workflow.assert_called_once()
 
     def test_generate_injects_num_polys(self, tmp_path):
@@ -340,8 +340,8 @@ class TestComfyUITrellisWorker:
         mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
         self._place_output_glb(three_d, "myjob")
 
-        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex, seed=0)
-        worker.generate_mesh(img, tmp_path / "dest", num_polys=3000, job_id="myjob")
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+        worker.generate_mesh(img, tmp_path / "dest", num_polys=3000, job_id="myjob", seed=7)
 
         submitted = mock_client.run_workflow.call_args[0][0]
         # Find DecimateMesh node
@@ -360,8 +360,8 @@ class TestComfyUITrellisWorker:
         self._place_output_glb(three_d, "myjob")
 
         dest_dir = tmp_path / "dest"
-        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex, seed=0)
-        result = worker.generate_mesh(img, dest_dir, num_polys=8000, job_id="myjob")
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+        result = worker.generate_mesh(img, dest_dir, num_polys=8000, job_id="myjob", seed=7)
         assert result.parent == dest_dir
         assert result.exists()
 
@@ -373,9 +373,9 @@ class TestComfyUITrellisWorker:
         mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
         # Do NOT place output GLB → worker should retry and fail
 
-        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex, seed=0)
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
         with pytest.raises(RuntimeError, match="generate_mesh failed"):
-            worker.generate_mesh(img, tmp_path / "dest", num_polys=8000, job_id="myjob")
+            worker.generate_mesh(img, tmp_path / "dest", num_polys=8000, job_id="myjob", seed=7)
 
     def test_texture_injects_glb_path(self, tmp_path):
         from PIL import Image
@@ -387,8 +387,8 @@ class TestComfyUITrellisWorker:
         mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
         self._place_output_glb(three_d, "myjob_tex")
 
-        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex, seed=0)
-        worker.texture_mesh(img, mesh, tmp_path / "dest", job_id="myjob")
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+        worker.texture_mesh(img, mesh, tmp_path / "dest", job_id="myjob", seed=7)
 
         submitted = mock_client.run_workflow.call_args[0][0]
         load_mesh = next(
@@ -399,6 +399,46 @@ class TestComfyUITrellisWorker:
         # different pipelines can't collide on /input (every 3D pipeline
         # produces an `initial_mesh.glb` with an identical basename).
         mock_client.upload_image.assert_any_call(
-            mesh, server_name="myjob__mesh.glb",
+            mesh, server_name=ANY,
         )
         assert load_mesh["inputs"]["model_file"] == "uploaded.png"
+
+    @pytest.mark.parametrize("step", ["generate", "texture"])
+    def test_seed_reaches_the_submitted_samplers(self, tmp_path, step):
+        img = tmp_path / "img.png"
+        img.write_bytes(b"png")
+        mesh = tmp_path / "mesh.glb"
+        mesh.write_bytes(b"mesh")
+        mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
+        self._place_output_glb(three_d, "myjob_tex")
+
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+        if step == "generate":
+            worker.generate_mesh(img, tmp_path / "dest", num_polys=8000, job_id="myjob", seed=1234)
+        else:
+            worker.texture_mesh(img, mesh, tmp_path / "dest", job_id="myjob", seed=1234)
+
+        submitted = mock_client.run_workflow.call_args[0][0]
+        seeds = [n["inputs"]["seed"] for n in submitted.values() if n["class_type"] == "KSampler"]
+        assert seeds == [1234]
+
+    def test_regenerated_mesh_is_loaded_under_a_new_name(self, tmp_path):
+        # ComfyUI caches Load3DAdvanced by file name, not by content.
+        img = tmp_path / "img.png"
+        img.write_bytes(b"png")
+        mesh = tmp_path / "initial_mesh.glb"
+        mock_client, output_dir, wf_gen, wf_tex, three_d = self._setup(tmp_path)
+        mock_client.upload_image.side_effect = lambda path, server_name: server_name
+        self._place_output_glb(three_d, "myjob_tex")
+        worker = ComfyUITrellisWorker(mock_client, output_dir, wf_gen, wf_tex)
+
+        loaded = []
+        for job_id, content in [("myjob", b"a"), ("myjob", b"b"), ("myjob", b"a")]:
+            mesh.write_bytes(content)
+            worker.texture_mesh(img, mesh, tmp_path / "dest", job_id=job_id, seed=7)
+            submitted = mock_client.run_workflow.call_args[0][0]
+            loaded.append(submitted["26"]["inputs"]["model_file"])
+
+        assert loaded[0] != loaded[1]
+        assert loaded[0] == loaded[2]
+        assert all(n.startswith("myjob__") and n.endswith(".glb") for n in loaded)

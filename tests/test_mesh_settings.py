@@ -185,6 +185,7 @@ class TestTextureSize:
         state = agent.start_3d_pipeline("u_f", "img.png", ship_class="fighter")
         state.status = Pipeline3DStatus.MESH_DONE
         state.mesh_path = "mesh.glb"
+        state.generation_seed = 1
         worker = MockTrellisWorker()
         run_mesh_texturing(state, worker, tmp_path, cfg)
         assert worker.texture_calls[0]["texture_size"] == 1024

@@ -14,6 +14,7 @@ run_mesh_export(state, pipeline_dir, cfg) -> None
 from __future__ import annotations
 
 import logging
+import random
 from pathlib import Path
 
 from src.config import Config, config as _default_config
@@ -47,6 +48,7 @@ def run_mesh_generation(
     mesh_dir.mkdir(parents=True, exist_ok=True)
 
     state.status = Pipeline3DStatus.GENERATING_MESH
+    state.generation_seed = random.randint(0, 2**31 - 1)
     log.info(
         "run_mesh_generation('%s') — input image: %s",
         state.name, state.input_image_path,
@@ -56,6 +58,7 @@ def run_mesh_generation(
         dest_dir=mesh_dir,
         num_polys=state.num_polys,
         job_id=state.name,
+        seed=state.generation_seed,
     )
     state.mesh_path = str(glb)
     state.status = Pipeline3DStatus.MESH_DONE
@@ -82,6 +85,11 @@ def run_mesh_texturing(
         return
     if not state.mesh_path:
         return
+    if state.generation_seed is None:
+        raise RuntimeError(
+            f"3D pipeline '{state.name}' has no recorded generation seed, so its "
+            "mesh cannot be textured. Submit it again to generate a new mesh."
+        )
 
     mesh_dir = Path(pipeline_dir) / "meshes"
 
@@ -91,6 +99,7 @@ def run_mesh_texturing(
         mesh_path=Path(state.mesh_path),
         dest_dir=mesh_dir,
         job_id=state.name,
+        seed=state.generation_seed,
         texture_size=state.texture_size,
     )
     state.textured_mesh_path = str(textured_glb)

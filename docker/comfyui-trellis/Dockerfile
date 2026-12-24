@@ -8,9 +8,9 @@
 # Build context: repo root  (set in docker-compose.yml)
 # Dockerfile location: docker/comfyui-trellis/Dockerfile
 #
-# Base: CUDA 12.8 runtime on Ubuntu 24.04 (Python 3.12)
+# Base: CUDA 13.0 runtime on Ubuntu 24.04 (Python 3.12)
 
-FROM nvidia/cuda:12.8.0-runtime-ubuntu24.04
+FROM nvidia/cuda:13.0.2-runtime-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
@@ -66,8 +66,8 @@ WORKDIR /app
 # ---- PyTorch ---
 RUN pip uninstall torch torchvision torchaudio
 RUN pip install --upgrade pip && \
-    pip install torch==2.9.1+cu128 torchvision==0.24.1+cu128 torchaudio==2.9.1+cu128 \
-        --index-url https://download.pytorch.org/whl/cu128
+    pip install torch==2.9.1+cu130 torchvision==0.24.1+cu130 torchaudio==2.9.1+cu130 \
+        --index-url https://download.pytorch.org/whl/cu130
 
 # ---- Core Python dependencies (ComfyUI + quickymesh + ControlNet aux) ---
 RUN pip install \
@@ -112,12 +112,9 @@ RUN git clone --depth 1 https://github.com/Fannovel16/comfyui_controlnet_aux.git
 # Install requirements
 RUN pip install --no-cache-dir -r /app/custom_nodes/comfyui_controlnet_aux/requirements.txt
 
-# Ensure ONNX Runtime GPU for your GPU
-RUN pip install onnxruntime-gpu --extra-index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/
-
 # Re-pin torchvision — requirements.txt installs above can override it with a CPU-only build
-RUN pip install --force-reinstall torchvision==0.24.1+cu128 \
-    --index-url https://download.pytorch.org/whl/cu128
+RUN pip install --force-reinstall torchvision==0.24.1+cu130 \
+    --index-url https://download.pytorch.org/whl/cu130
 
 # Create placeholder dirs so ComfyUI starts cleanly even without volume mounts
 RUN mkdir -p models output input

@@ -172,6 +172,38 @@ class TestRunMeshTexturing:
             run_mesh_texturing(state_queued, worker, pipeline_dir, cfg)
 
 
+class TestGenerationSeed:
+    def test_texturing_reuses_the_seed_after_reloading_state(
+        self, state_queued, pipeline_dir, cfg, tmp_path,
+    ):
+        worker = MockTrellisWorker()
+        run_mesh_generation(state_queued, worker, pipeline_dir, cfg)
+        state_queued.save(tmp_path / "state.json")
+        reloaded = Pipeline3DState.load(tmp_path / "state.json")
+        run_mesh_texturing(reloaded, worker, pipeline_dir, cfg)
+        assert worker.texture_calls[0]["seed"] == worker.generate_calls[0]["seed"]
+
+    def test_regeneration_draws_a_new_seed(self, state_queued, pipeline_dir, cfg, monkeypatch):
+        draws = iter([111, 222])
+        monkeypatch.setattr("src.mesh_pipeline.random.randint", lambda low, high: next(draws))
+        worker = MockTrellisWorker()
+        run_mesh_generation(state_queued, worker, pipeline_dir, cfg)
+        run_mesh_texturing(state_queued, worker, pipeline_dir, cfg)
+        state_queued.status = Pipeline3DStatus.QUEUED
+        run_mesh_generation(state_queued, worker, pipeline_dir, cfg)
+        run_mesh_texturing(state_queued, worker, pipeline_dir, cfg)
+        assert [c["seed"] for c in worker.generate_calls] == [111, 222]
+        assert [c["seed"] for c in worker.texture_calls] == [111, 222]
+
+    def test_mesh_without_a_recorded_seed_is_not_textured(self, state_queued, pipeline_dir, cfg):
+        worker = MockTrellisWorker()
+        run_mesh_generation(state_queued, worker, pipeline_dir, cfg)
+        state_queued.generation_seed = None
+        with pytest.raises(RuntimeError, match="no recorded generation seed"):
+            run_mesh_texturing(state_queued, worker, pipeline_dir, cfg)
+        assert worker.texture_calls == []
+
+
 # ---------------------------------------------------------------------------
 # run_mesh_export
 # ---------------------------------------------------------------------------

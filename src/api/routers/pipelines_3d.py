@@ -414,6 +414,7 @@ async def reject_3d_mesh(
 
     state.status = Pipeline3DStatus.QUEUED
     state.mesh_path = None
+    state.generation_seed = None
     state.textured_mesh_path = None
     state.screenshot_dir = None
     state.review_sheet_path = None

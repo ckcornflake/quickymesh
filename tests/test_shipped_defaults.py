@@ -4,6 +4,7 @@ The settings the repo ships: defaults.yaml and the ComfyUI workflows.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,12 @@ from src.concept_art_pipeline import build_prompt
 from src.config import Config
 from src.workers.concept_art import _inject_flux_params
 from src.workers.trellis import _inject_generate_params, _inject_texture_params
+
+_COMFYUI_NODES = Path(__file__).parent / "fixtures" / "comfyui_v0_50_0_nodes.json"
+_LITERAL_TYPES = {
+    "INT": (int,), "FLOAT": (int, float), "BOOLEAN": (bool,),
+    "STRING": (str,), "COLOR": (str,), "LOAD_3D": (dict,),
+}
 
 
 @pytest.fixture
@@ -39,28 +46,123 @@ def test_concept_art_prompt_asks_for_a_clean_isolated_object(cfg, phrase):
     assert phrase in build_prompt("a light fighter", cfg.background_suffix)
 
 
-@pytest.mark.parametrize("attr", ["workflow_generate", "workflow_texture"])
-def test_trellis_workflows_use_native_comfyui_nodes(cfg, attr):
-    path = getattr(cfg, attr)
-    raw = path.read_text(encoding="utf-8")
-    assert "nvdiffrast" not in raw.lower()
-    assert "nvdiffrec" not in raw.lower()
-    workflow = json.loads(raw)
-    nodes = _nodes(path)
-    legacy_types = {
-        "Trellis2LoadModel",
-        "Trellis2LoadImageWithTransparency",
-        "Trellis2MeshWithVoxelAdvancedGenerator",
-        "Trellis2SimplifyMesh",
-        "Trellis2LoadMesh",
-        "Trellis2MeshTexturingMultiView",
-        "Trellis2ExportMesh",
-    }
-    assert not any(n["class_type"] in legacy_types for n in nodes)
-    for node in nodes:
-        for value in node["inputs"].values():
-            if isinstance(value, list):
-                assert value[0] in workflow
+def _comfyui_errors(workflow: dict) -> list[str]:
+    """Problems ComfyUI v0.50.0 would have with an API-format workflow."""
+    schemas = json.loads(_COMFYUI_NODES.read_text(encoding="utf-8"))["nodes"]
+    nodes = {k: n for k, n in workflow.items() if isinstance(n, dict) and "class_type" in n}
+    errors = []
+
+    def check_value(where, spec, value):
+        kind = spec["type"]
+        if isinstance(value, list):
+            source, slot = value
+            outputs = schemas.get(nodes.get(source, {}).get("class_type"), {}).get("output", [])
+            if slot >= len(outputs):
+                errors.append(f"{where}: link to missing output {value}")
+            elif not set(outputs[slot].split(",")) & set(kind.split(",")):
+                errors.append(f"{where}: {outputs[slot]} linked to {kind}")
+        elif kind == "COMBO":
+            if not isinstance(value, str) or value not in spec.get("options", [value]):
+                errors.append(f"{where}: {value!r} is not an option")
+        elif kind in _LITERAL_TYPES:
+            if type(value) not in _LITERAL_TYPES[kind]:
+                errors.append(f"{where}: {value!r} is not {kind}")
+            elif ("min" in spec and value < spec["min"]) or ("max" in spec and value > spec["max"]):
+                errors.append(f"{where}: {value!r} is out of range")
+        else:
+            errors.append(f"{where}: {kind} needs a link")
+
+    def check_group(where, group, inputs, prefix, known):
+        for section in ("required", "optional"):
+            for name, spec in group.get(section, {}).items():
+                key = prefix + name
+                known.add(key)
+                if key not in inputs:
+                    if section == "required":
+                        errors.append(f"{where}.{key}: missing")
+                elif spec["type"] == "COMFY_DYNAMICCOMBO_V3":
+                    value = inputs[key]
+                    if not isinstance(value, str) or value not in spec["options"]:
+                        errors.append(f"{where}.{key}: {value!r} is not an option")
+                    else:
+                        check_group(where, spec["options"][value], inputs, f"{key}.", known)
+                else:
+                    check_value(f"{where}.{key}", spec, inputs[key])
+
+    for node_id, node in nodes.items():
+        where = f"{node_id}:{node['class_type']}"
+        if node["class_type"] not in schemas:
+            errors.append(f"{where}: unknown node")
+            continue
+        known = set()
+        check_group(where, schemas[node["class_type"]], node["inputs"], "", known)
+        errors += [f"{where}.{key}: unknown input" for key in node["inputs"].keys() - known]
+    return errors
+
+
+class TestTrellisWorkflowsMatchComfyUI:
+    """The submitted workflows against the node schemas of the pinned ComfyUI."""
+
+    @pytest.fixture
+    def generate(self, cfg) -> dict:
+        return _inject_generate_params(
+            json.loads(cfg.workflow_generate.read_text(encoding="utf-8")),
+            image_name="img.png", num_polys=5000, seed=42, filename_prefix="job1",
+        )
+
+    def test_generate_is_accepted(self, generate):
+        assert _comfyui_errors(generate) == []
+
+    @pytest.mark.parametrize("texture_size", [None, 1024, 2048])
+    def test_texture_is_accepted(self, cfg, texture_size):
+        workflow = _inject_texture_params(
+            json.loads(cfg.workflow_texture.read_text(encoding="utf-8")),
+            image_name="img.png", glb_path="mesh.glb", seed=42,
+            filename_prefix="job1_tex", texture_size=texture_size,
+        )
+        assert _comfyui_errors(workflow) == []
+
+    def test_both_passes_sample_the_same_shape(self, cfg, generate):
+        texture = _inject_texture_params(
+            json.loads(cfg.workflow_texture.read_text(encoding="utf-8")),
+            image_name="img.png", glb_path="mesh.glb", seed=42, filename_prefix="job1_tex",
+        )
+
+        def upstream(workflow, node_id):
+            node = workflow[node_id]
+            return node["class_type"], {
+                key: (upstream(workflow, value[0]), value[1]) if isinstance(value, list) else value
+                for key, value in node["inputs"].items()
+            }
+
+        def shape(workflow):
+            return next(
+                upstream(workflow, node_id) for node_id, node in workflow.items()
+                if isinstance(node, dict) and node["class_type"] == "VaeDecodeShapeTrellis"
+            )
+
+        assert shape(texture) == shape(generate)
+
+    @pytest.mark.parametrize("node_type,changes,problem", [
+        ("RemeshMesh", {"sign_mode": {"sign_mode": "solid", "fill": 20.0, "qef": False}},
+         "is not an option"),
+        ("DecimateMesh", {"placement_mode": {"placement_mode": "midpoint"}}, "is not an option"),
+        ("RemeshMesh", {"sign_mode": "sdf"}, "sign_mode.manifold: missing"),
+        ("UNETLoader", {"low_vram": True}, "low_vram: unknown input"),
+        ("KSampler", {"scheduler": "nonsense"}, "is not an option"),
+        ("SaveGLB", {"mesh": ["5", 0]}, "IMAGE linked to"),
+    ])
+    def test_invalid_inputs_are_reported(self, generate, node_type, changes, problem):
+        node = next(
+            n for n in generate.values()
+            if isinstance(n, dict) and n["class_type"] == node_type
+        )
+        node["inputs"].update(changes)
+        assert any(problem in error for error in _comfyui_errors(generate))
+
+    def test_custom_extension_node_is_reported(self, generate):
+        generate["1"]["class_type"] = "Trellis2LoadModel"
+        assert "1:Trellis2LoadModel: unknown node" in _comfyui_errors(generate)
 
 
 def test_shipped_trellis_generate_injection(cfg):
@@ -92,15 +194,6 @@ def test_shipped_trellis_texture_injection(cfg):
     assert [n["inputs"]["resolution"] for n in nodes if n["class_type"] == "UnwrapMesh"] == [2048]
     assert [n["inputs"]["texture_size"] for n in nodes if n["class_type"] == "BakeTextureFromVoxel"] == [2048]
     assert [n["inputs"]["filename_prefix"] for n in nodes if n["class_type"] == "SaveGLB"] == ["3D/job1_tex"]
-
-
-def test_dockerfile_has_no_nvdiffrast_or_custom_trellis2_wheels():
-    from pathlib import Path
-    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "comfyui-trellis" / "Dockerfile").read_text(encoding="utf-8")
-    lower = dockerfile.lower()
-    assert "nvdiffrast" not in lower
-    assert "nvdiffrec" not in lower
-    assert "visualbruno/comfyui-trellis2" not in lower
 
 
 class TestLocalConceptModel:

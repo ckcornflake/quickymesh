@@ -15,6 +15,7 @@ Exit code 0 = success, 1 = failure.
 """
 
 import argparse
+import random
 import sys
 import time
 from pathlib import Path
@@ -75,6 +76,9 @@ def main():
         workflow_texture=config.workflow_texture,
     )
 
+    seed = random.randint(0, 2**31 - 1)
+    print(f"Seed             : {seed}\n")
+
     # --- Mesh generation ---
     print("Step 1: Mesh generation (this may take several minutes)...", flush=True)
     t0 = time.perf_counter()
@@ -84,6 +88,7 @@ def main():
             dest_dir=out_dir / "meshes",
             num_polys=args.polys,
             job_id="smoke_test",
+            seed=seed,
         )
     except Exception as e:
         print(f"ERROR during mesh generation: {e}")
@@ -122,6 +127,7 @@ def main():
             mesh_path=mesh_path,
             dest_dir=out_dir / "meshes",
             job_id="smoke_test",
+            seed=seed,
         )
     except Exception as e:
         print(f"ERROR during texturing: {e}")
