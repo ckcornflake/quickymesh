@@ -52,8 +52,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # ---- Blender 4.3.2 (headless) -----------------------------------------------
 # Installed as root into /opt/blender before switching to the comfy user.
+# Fetched from a mirror because download.blender.org can answer wget with HTTP 403;
+# the pinned SHA-256 fails the build if the archive ever differs.
 RUN wget -q -O /tmp/blender.tar.xz \
-        "https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz" && \
+        "https://mirror.clarkson.edu/blender/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz" && \
+    echo "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6  /tmp/blender.tar.xz" | sha256sum -c - && \
     mkdir -p /opt/blender && \
     tar -xf /tmp/blender.tar.xz -C /opt/blender && \
     rm /tmp/blender.tar.xz
