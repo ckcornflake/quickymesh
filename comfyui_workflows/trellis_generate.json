@@ -1,118 +1,241 @@
 {
   "_comment": [
-    "Trellis 2 mesh generation workflow — matched to verified working UI workflow.",
-    "Chain: LoadModel -> LoadImageWithTransparency -> PreProcessImage",
-    "       -> MeshWithVoxelAdvancedGenerator",
-    "       -> Remesh -> SimplifyMesh (to --polycount target)",
-    "       -> FillHolesWithMeshlib -> MeshWithVoxelToTrimesh",
-    "       -> SmoothNormals -> ExportMesh",
-    "Phase 4 only symmetrizes and smooths — no poly reduction needed.",
-    "generate_texture_slat is false — geometry only; we texture separately."
+    "ComfyUI native core TRELLIS.2 mesh generation workflow (pure PyTorch).",
+    "Chain: LoadImage -> RemoveBackground (BiRefNet) -> ImageCropToMask",
+    "       -> Trellis2Conditioning (DINOv3) -> Structure KSampler -> VaeDecodeStructureTrellis2",
+    "       -> Trellis2ShapeStage -> Shape KSampler -> Trellis2UpsampleStage -> Upsample KSampler",
+    "       -> VaeDecodeShapeTrellis -> RemeshMesh -> DecimateMesh (to num_polys)",
+    "       -> FillHoles -> MeshSmoothNormals -> SaveGLB",
+    "Geometry only; texturing is performed separately in trellis_texture.json."
   ],
 
   "1": {
-    "class_type": "Trellis2LoadModel",
+    "class_type": "UNETLoader",
     "inputs": {
-      "modelname": "microsoft/TRELLIS.2-4B",
-      "backend": "flash_attn",
-      "device": "cuda",
-      "low_vram": false,
-      "keep_models_loaded": false
+      "unet_name": "trellis_2_int8_convrot.safetensors",
+      "weight_dtype": "default"
     }
   },
   "2": {
-    "class_type": "Trellis2LoadImageWithTransparency",
+    "class_type": "VAELoader",
     "inputs": {
-      "image": "concept_chosen.png",
-      "upload": "image"
+      "vae_name": "trellis_2_shape_vae_bf16.safetensors"
     }
   },
   "3": {
-    "class_type": "Trellis2PreProcessImage",
+    "class_type": "CLIPVisionLoader",
     "inputs": {
-      "image": ["2", 2],
-      "padding": 25,
-      "remove_background": true,
-      "max_size": 1024
+      "clip_name": "dino_v3_L_naf_fp32.safetensors"
     }
   },
   "4": {
-    "class_type": "Trellis2MeshWithVoxelAdvancedGenerator",
+    "class_type": "LoadBackgroundRemovalModel",
     "inputs": {
-      "pipeline": ["1", 0],
-      "image": ["3", 0],
-      "seed": 0,
-      "pipeline_type": "512",
-      "sparse_structure_steps": 12,
-      "sparse_structure_guidance_strength": 6.5,
-      "sparse_structure_guidance_rescale": 0.2,
-      "sparse_structure_rescale_t": 4.0,
-      "shape_steps": 12,
-      "shape_guidance_strength": 6.5,
-      "shape_guidance_rescale": 0.20,
-      "shape_rescale_t": 4.0,
-      "texture_steps": 12,
-      "texture_guidance_strength": 3.0,
-      "texture_guidance_rescale": 0.20,
-      "texture_rescale_t": 3.0,
-      "max_num_tokens": 999999,
-      "max_views": 4,
-      "sparse_structure_resolution": 32,
-      "generate_texture_slat": false,
-      "sparse_structure_guidance_interval_start": 0.1,
-      "sparse_structure_guidance_interval_end": 1.0,
-      "shape_guidance_interval_start": 0.1,
-      "shape_guidance_interval_end": 1.0,
-      "texture_guidance_interval_start": 0.0,
-      "texture_guidance_interval_end": 0.9,
-      "use_tiled_decoder": true,
-      "sampler": "euler"
+      "bg_removal_name": "birefnet.safetensors"
     }
   },
   "5": {
-    "class_type": "Trellis2Remesh",
+    "class_type": "LoadImage",
     "inputs": {
-      "mesh": ["4", 0],
-      "remesh_band": 1.0,
-      "remesh_project": 0.5,
-      "dual_contouring_resolution": "Auto",
-      "remove_floaters": true,
-      "remove_inner_faces": true
+      "image": "concept_chosen.png"
     }
   },
   "6": {
-    "class_type": "Trellis2SimplifyMesh",
+    "class_type": "RemoveBackground",
     "inputs": {
-      "mesh": ["5", 0],
-      "target_face_num": 8000,
-      "method": "Cumesh"
+      "bg_removal_model": ["4", 0],
+      "image": ["5", 0],
+      "resolution": 1024
     }
   },
   "7": {
-    "class_type": "Trellis2FillHolesWithMeshlib",
+    "class_type": "ImageCropToMask",
     "inputs": {
-      "mesh": ["6", 0]
+      "images": ["5", 0],
+      "masks": ["6", 0],
+      "width": 1024,
+      "height": 1024,
+      "pad_factor": 1.0,
+      "grow_mask": 0,
+      "background": "#000000"
     }
   },
   "8": {
-    "class_type": "Trellis2MeshWithVoxelToTrimesh",
+    "class_type": "Trellis2Conditioning",
     "inputs": {
-      "mesh": ["7", 0],
-      "reorient_vertices": "90 degrees"
+      "clip_vision_model": ["3", 0],
+      "image": ["7", 0]
     }
   },
   "9": {
-    "class_type": "Trellis2SmoothNormals",
+    "class_type": "EmptyTrellis2LatentStructure",
     "inputs": {
-      "trimesh": ["8", 0]
+      "batch_size": 1
     }
   },
   "10": {
-    "class_type": "Trellis2ExportMesh",
+    "class_type": "CFGOverride",
     "inputs": {
-      "trimesh": ["9", 0],
-      "filename_prefix": "3D/mesh_output",
-      "file_format": "glb"
+      "model": ["1", 0],
+      "cfg": 1.0,
+      "start_percent": 0.667,
+      "end_percent": 1.0
+    }
+  },
+  "11": {
+    "class_type": "RescaleCFG",
+    "inputs": {
+      "model": ["10", 0],
+      "multiplier": 0.7
+    }
+  },
+  "12": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": {
+      "model": ["11", 0],
+      "shift": 5.0
+    }
+  },
+  "13": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["12", 0],
+      "positive": ["8", 0],
+      "negative": ["8", 1],
+      "latent_image": ["9", 0],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 7.5,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1.0
+    }
+  },
+  "14": {
+    "class_type": "VaeDecodeStructureTrellis2",
+    "inputs": {
+      "samples": ["13", 0],
+      "vae": ["2", 0],
+      "resolution": "32"
+    }
+  },
+  "15": {
+    "class_type": "Trellis2ShapeStage",
+    "inputs": {
+      "positive": ["8", 0],
+      "negative": ["8", 1],
+      "voxel": ["14", 0]
+    }
+  },
+  "16": {
+    "class_type": "CFGOverride",
+    "inputs": {
+      "model": ["1", 0],
+      "cfg": 1.0,
+      "start_percent": 0.769,
+      "end_percent": 1.0
+    }
+  },
+  "17": {
+    "class_type": "RescaleCFG",
+    "inputs": {
+      "model": ["16", 0],
+      "multiplier": 0.5
+    }
+  },
+  "18": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["17", 0],
+      "positive": ["15", 0],
+      "negative": ["15", 1],
+      "latent_image": ["15", 2],
+      "seed": 0,
+      "steps": 20,
+      "cfg": 7.5,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1.0
+    }
+  },
+  "19": {
+    "class_type": "Trellis2UpsampleStage",
+    "inputs": {
+      "positive": ["15", 0],
+      "negative": ["15", 1],
+      "shape_latent": ["18", 0],
+      "vae": ["2", 0],
+      "target_resolution": 1024
+    }
+  },
+  "20": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["17", 0],
+      "positive": ["19", 0],
+      "negative": ["19", 1],
+      "latent_image": ["19", 2],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 7.5,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "21": {
+    "class_type": "VaeDecodeShapeTrellis",
+    "inputs": {
+      "samples": ["20", 0],
+      "vae": ["2", 0]
+    }
+  },
+  "22": {
+    "class_type": "RemeshMesh",
+    "inputs": {
+      "mesh": ["21", 0],
+      "resolution": 512,
+      "sign_mode": "solid",
+      "sign_mode.fill": 20.0,
+      "sign_mode.qef": false,
+      "band": 1.0,
+      "project_back": 0.0,
+      "fix_poles": false,
+      "smooth_iters": 0,
+      "drop_small_components": 0.01,
+      "precluster_max_verts": 20000000
+    }
+  },
+  "23": {
+    "class_type": "DecimateMesh",
+    "inputs": {
+      "mesh": ["22", 0],
+      "target_face_count": 8000,
+      "placement_mode": "midpoint"
+    }
+  },
+  "24": {
+    "class_type": "FillHoles",
+    "inputs": {
+      "mesh": ["23", 0],
+      "max_perimeter": 0.03,
+      "weld_epsilon_rel": 1e-05,
+      "max_vertices": 16,
+      "fill_chains": false
+    }
+  },
+  "25": {
+    "class_type": "MeshSmoothNormals",
+    "inputs": {
+      "mesh": ["24", 0],
+      "crease_angle": 180.0
+    }
+  },
+  "26": {
+    "class_type": "SaveGLB",
+    "inputs": {
+      "mesh": ["25", 0],
+      "filename_prefix": "3D/mesh_output"
     }
   }
 }

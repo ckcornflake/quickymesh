@@ -209,6 +209,7 @@ class Pipeline3DState(BaseModel):
 
     # Paths set progressively as each step completes
     mesh_path: Optional[str] = None
+    generation_seed: Optional[int] = None    # seed mesh_path was sampled with
     textured_mesh_path: Optional[str] = None
     screenshot_dir: Optional[str] = None
     review_sheet_path: Optional[str] = None

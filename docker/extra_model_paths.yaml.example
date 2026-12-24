@@ -23,6 +23,6 @@ central_models:
     embeddings: embeddings/
     diffusion_models: diffusion_models/
     text_encoders: text_encoders/
-    # Trellis-specific model dirs (downloaded automatically via HuggingFace Hub)
-    microsoft: microsoft/
-    facebook: facebook/
+    # BiRefNet, used by the Trellis workflows. All Trellis weights must be
+    # fetched first with: bash docker/download_models.sh trellis
+    background_removal: background_removal/

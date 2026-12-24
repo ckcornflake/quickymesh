@@ -37,7 +37,7 @@ Follow the Docker setup in [README.md](README.md#docker-setup). The short versio
 ```bash
 cp docker/.env.example docker/.env        # fill in GEMINI_API_KEY if using Gemini
 bash docker/build_run.sh build            # ~30–60 min first time
-bash docker/download_models.sh            # ~40 GB of weights
+bash docker/download_models.sh            # ~29 GB of weights
 bash docker/build_run.sh start
 ```
 

@@ -1,75 +1,284 @@
 {
   "_comment": [
-    "Trellis 2 multi-view texturing workflow.",
-    "Takes an existing retopologized GLB + concept art image.",
-    "Outputs a fully textured GLB with Trellis PBR texture at up to 4096px.",
-    "LoadMesh accepts a full absolute path to the GLB file via glb_path."
+    "ComfyUI native core TRELLIS.2 PBR texturing workflow (pure PyTorch).",
+    "Takes an existing retopologized/cleaned GLB (via Load3DAdvanced -> Get3DComponents)",
+    "and concept art image, generates a TRELLIS.2 voxel texture field, unwraps UVs,",
+    "bakes PBR maps (base_color, metallic, roughness), and exports a textured GLB."
   ],
 
   "1": {
-    "class_type": "Trellis2LoadModel",
+    "class_type": "UNETLoader",
     "inputs": {
-      "modelname": "microsoft/TRELLIS.2-4B",
-      "backend": "flash_attn",
-      "device": "cuda",
-      "offload_models": false,
-      "keep_models_loaded": false,
-      "low_vram": false
+      "unet_name": "trellis_2_int8_convrot.safetensors",
+      "weight_dtype": "default"
     }
   },
   "2": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "trellis_2_shape_vae_bf16.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "CLIPVisionLoader",
+    "inputs": {
+      "clip_name": "dino_v3_L_naf_fp32.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "LoadBackgroundRemovalModel",
+    "inputs": {
+      "bg_removal_name": "birefnet.safetensors"
+    }
+  },
+  "5": {
     "class_type": "LoadImage",
     "inputs": {
       "image": "concept_chosen.png"
     }
   },
-  "3": {
-    "class_type": "Trellis2PreProcessImage",
-    "inputs": {
-      "image": ["2", 0],
-      "padding": 0,
-      "remove_background": true,
-      "max_size": 1024
-    }
-  },
-  "4": {
-    "class_type": "Trellis2LoadMesh",
-    "inputs": {
-      "glb_path": ""
-    }
-  },
-  "5": {
-    "class_type": "Trellis2MeshTexturingMultiView",
-    "inputs": {
-      "pipeline": ["1", 0],
-      "front_image": ["3", 0],
-      "trimesh": ["4", 0],
-      "seed": 0,
-      "texture_steps": 12,
-      "texture_guidance_strength": 3.0,
-      "texture_guidance_rescale": 0.2,
-      "texture_rescale_t": 3.0,
-      "resolution": 1024,
-      "texture_size": 4096,
-      "texture_alpha_mode": "OPAQUE",
-      "double_side_material": false,
-      "texture_guidance_interval_start": 0.0,
-      "texture_guidance_interval_end": 0.9,
-      "inpainting": "telea",
-      "bake_on_vertices": false,
-      "use_custom_normals": false,
-      "mesh_cluster_threshold_cone_half_angle_rad": 60.0,
-      "front_axis": "z",
-      "blend_temperature": 1.0,
-      "sampler": "euler"
-    }
-  },
   "6": {
-    "class_type": "Trellis2ExportMesh",
+    "class_type": "RemoveBackground",
     "inputs": {
-      "trimesh": ["5", 0],
-      "filename_prefix": "3D/textured_output",
-      "file_format": "glb"
+      "bg_removal_model": ["4", 0],
+      "image": ["5", 0],
+      "resolution": 1024
+    }
+  },
+  "7": {
+    "class_type": "ImageCropToMask",
+    "inputs": {
+      "images": ["5", 0],
+      "masks": ["6", 0],
+      "width": 1024,
+      "height": 1024,
+      "pad_factor": 1.0,
+      "grow_mask": 0,
+      "background": "#000000"
+    }
+  },
+  "8": {
+    "class_type": "Trellis2Conditioning",
+    "inputs": {
+      "clip_vision_model": ["3", 0],
+      "image": ["7", 0]
+    }
+  },
+  "9": {
+    "class_type": "EmptyTrellis2LatentStructure",
+    "inputs": {
+      "batch_size": 1
+    }
+  },
+  "10": {
+    "class_type": "CFGOverride",
+    "inputs": {
+      "model": ["1", 0],
+      "cfg": 1.0,
+      "start_percent": 0.667,
+      "end_percent": 1.0
+    }
+  },
+  "11": {
+    "class_type": "RescaleCFG",
+    "inputs": {
+      "model": ["10", 0],
+      "multiplier": 0.7
+    }
+  },
+  "12": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": {
+      "model": ["11", 0],
+      "shift": 5.0
+    }
+  },
+  "13": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["12", 0],
+      "positive": ["8", 0],
+      "negative": ["8", 1],
+      "latent_image": ["9", 0],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 7.5,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1.0
+    }
+  },
+  "14": {
+    "class_type": "VaeDecodeStructureTrellis2",
+    "inputs": {
+      "samples": ["13", 0],
+      "vae": ["2", 0],
+      "resolution": "32"
+    }
+  },
+  "15": {
+    "class_type": "Trellis2ShapeStage",
+    "inputs": {
+      "positive": ["8", 0],
+      "negative": ["8", 1],
+      "voxel": ["14", 0]
+    }
+  },
+  "16": {
+    "class_type": "CFGOverride",
+    "inputs": {
+      "model": ["1", 0],
+      "cfg": 1.0,
+      "start_percent": 0.769,
+      "end_percent": 1.0
+    }
+  },
+  "17": {
+    "class_type": "RescaleCFG",
+    "inputs": {
+      "model": ["16", 0],
+      "multiplier": 0.5
+    }
+  },
+  "18": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["17", 0],
+      "positive": ["15", 0],
+      "negative": ["15", 1],
+      "latent_image": ["15", 2],
+      "seed": 0,
+      "steps": 20,
+      "cfg": 7.5,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1.0
+    }
+  },
+  "19": {
+    "class_type": "Trellis2UpsampleStage",
+    "inputs": {
+      "positive": ["15", 0],
+      "negative": ["15", 1],
+      "shape_latent": ["18", 0],
+      "vae": ["2", 0],
+      "target_resolution": 1024
+    }
+  },
+  "20": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["17", 0],
+      "positive": ["19", 0],
+      "negative": ["19", 1],
+      "latent_image": ["19", 2],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 7.5,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "21": {
+    "class_type": "VaeDecodeShapeTrellis",
+    "inputs": {
+      "samples": ["20", 0],
+      "vae": ["2", 0]
+    }
+  },
+  "22": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "trellis_2_texture_vae_bf16.safetensors"
+    }
+  },
+  "23": {
+    "class_type": "Trellis2TextureStage",
+    "inputs": {
+      "positive": ["19", 0],
+      "negative": ["19", 1],
+      "shape_latent": ["20", 0]
+    }
+  },
+  "24": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["1", 0],
+      "positive": ["23", 0],
+      "negative": ["23", 1],
+      "latent_image": ["23", 2],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "denoise": 1.0
+    }
+  },
+  "25": {
+    "class_type": "VaeDecodeTextureTrellis",
+    "inputs": {
+      "samples": ["24", 0],
+      "vae": ["22", 0],
+      "shape_subdivides": ["21", 1]
+    }
+  },
+  "26": {
+    "class_type": "Load3DAdvanced",
+    "inputs": {
+      "model_file": "",
+      "viewport_state": {},
+      "width": 1024,
+      "height": 1024
+    }
+  },
+  "27": {
+    "class_type": "Get3DComponents",
+    "inputs": {
+      "model_3d": ["26", 0]
+    }
+  },
+  "28": {
+    "class_type": "UnwrapMesh",
+    "inputs": {
+      "mesh": ["27", 0],
+      "segmenter": "pec",
+      "resolution": 4096,
+      "padding": 1,
+      "weld_distance": 0.0002
+    }
+  },
+  "29": {
+    "class_type": "BakeTextureFromVoxel",
+    "inputs": {
+      "mesh": ["28", 0],
+      "voxel_colors": ["25", 0],
+      "reference_mesh": ["21", 0],
+      "texture_size": 4096
+    }
+  },
+  "30": {
+    "class_type": "ApplyTextureToMesh",
+    "inputs": {
+      "mesh": ["28", 0],
+      "base_color": ["29", 0],
+      "metallic": ["29", 1],
+      "roughness": ["29", 2]
+    }
+  },
+  "31": {
+    "class_type": "MeshSmoothNormals",
+    "inputs": {
+      "mesh": ["30", 0],
+      "crease_angle": 180.0
+    }
+  },
+  "32": {
+    "class_type": "SaveGLB",
+    "inputs": {
+      "mesh": ["31", 0],
+      "filename_prefix": "3D/textured_output"
     }
   }
 }

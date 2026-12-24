@@ -5,24 +5,19 @@
 # comfyui-trellis container, so all models go into TRELLIS_MODELS_DIR.
 #
 # Run this once before starting the containers for the first time.
-# Models are large (~40 GB total) and are NOT included in the repo.
+# Models are large (~29 GB total by default) and are NOT included in the repo.
 #
 # Usage:
 #   bash docker/download_models.sh              # download everything
 #   bash docker/download_models.sh flux         # FLUX.2 klein 4B only (default local backend)
 #   bash docker/download_models.sh flux-dev     # FLUX.1-dev FP8 only (optional, non-commercial)
 #   bash docker/download_models.sh restyle      # ControlNet restyle models only
-#   bash docker/download_models.sh trellis      # Trellis2 models only
-#
-# NOTE: Trellis model weights are downloaded automatically by the container
-# on first run via HuggingFace Hub. You only need to run the trellis target
-# if you want to pre-populate a local folder (e.g. to reuse existing downloads
-# or avoid downloading inside the container).
+#   bash docker/download_models.sh trellis      # ComfyUI native Trellis2 + DINOv3 + BiRefNet (~8.5 GB)
 #
 # The optional FLUX.1-dev weights require a HuggingFace account and license
 # acceptance at:
 #   https://huggingface.co/black-forest-labs/FLUX.1-dev
-# Log in first:  huggingface-cli login
+# Log in first:  hf auth login
 #
 # Model destination controlled by docker/.env:
 #   TRELLIS_MODELS_DIR — mounted into the comfyui-trellis container at /app/models
@@ -42,11 +37,20 @@ TRELLIS_MODELS_DIR="${TRELLIS_MODELS_DIR:-$SCRIPT_DIR/models/trellis}"
 
 # ---- helpers ---------------------------------------------------------------
 
+# huggingface_hub 1.0 replaced huggingface-cli with hf; older installs only have
+# the former.
+HF_CLI=hf
+
 check_hf_cli() {
-  if ! command -v huggingface-cli &>/dev/null; then
-    echo "Installing huggingface_hub ..."
-    pip install -q huggingface_hub
+  if command -v hf &>/dev/null; then
+    return
   fi
+  if command -v huggingface-cli &>/dev/null; then
+    HF_CLI=huggingface-cli
+    return
+  fi
+  echo "Installing huggingface_hub ..."
+  pip install -q "huggingface_hub>=1.0"
 }
 
 hf_download() {
@@ -56,9 +60,9 @@ hf_download() {
 
   echo "  Downloading $repo${filename:+ ($filename)} ..."
   if [[ -n "$filename" ]]; then
-    huggingface-cli download "$repo" "$filename" --local-dir "$local_dir"
+    "$HF_CLI" download "$repo" "$filename" --local-dir "$local_dir"
   else
-    huggingface-cli download "$repo" --local-dir "$local_dir"
+    "$HF_CLI" download "$repo" --local-dir "$local_dir"
   fi
 }
 
@@ -152,37 +156,30 @@ download_restyle() {
   echo "  Restyle done."
 }
 
-# ---- Trellis models (~25 GB) -----------------------------------------------
+# ---- Trellis2 native ComfyUI models (~8.5 GB) -------------------------------
 # Used by: comfyui-trellis container, trellis_generate.json + trellis_texture.json
-#
-# NOTE: The container downloads these automatically on first run via HuggingFace
-# Hub into a persistent Docker volume. Only run this target if you want to
-# pre-populate TRELLIS_MODELS_DIR from an existing local copy.
 
 download_trellis() {
   echo ""
-  echo "==> Trellis models (~25 GB) → $TRELLIS_MODELS_DIR"
-  echo "  (Skip this if you prefer the container to download automatically on first run)"
+  echo "==> ComfyUI native Trellis2 models (~8.5 GB) → $TRELLIS_MODELS_DIR"
 
-  # TRELLIS.2-4B — main 3D generation model
-  local trellis_dir="$TRELLIS_MODELS_DIR/microsoft/TRELLIS.2-4B"
-  if [[ -d "$trellis_dir" && -n "$(ls -A "$trellis_dir" 2>/dev/null)" ]]; then
-    echo "  TRELLIS.2-4B already present, skipping."
-  else
-    mkdir -p "$trellis_dir"
-    hf_download "microsoft/TRELLIS.2-4B" "$trellis_dir"
-  fi
+  hf_fetch_file "Comfy-Org/TRELLIS.2" \
+    "diffusion_models/trellis_2_int8_convrot.safetensors" \
+    "$TRELLIS_MODELS_DIR/diffusion_models"
+  hf_fetch_file "Comfy-Org/Pixal3D" \
+    "vae/trellis_2_shape_vae_bf16.safetensors" \
+    "$TRELLIS_MODELS_DIR/vae"
+  hf_fetch_file "Comfy-Org/Pixal3D" \
+    "vae/trellis_2_texture_vae_bf16.safetensors" \
+    "$TRELLIS_MODELS_DIR/vae"
+  hf_fetch_file "Comfy-Org/Pixal3D" \
+    "clip_vision/dino_v3_L_naf_fp32.safetensors" \
+    "$TRELLIS_MODELS_DIR/clip_vision"
+  hf_fetch_file "Comfy-Org/BiRefNet" \
+    "background_removal/birefnet.safetensors" \
+    "$TRELLIS_MODELS_DIR/background_removal"
 
-  # DINOv2 ViT-L14 — vision encoder used by Trellis image conditioning
-  local dino_dir="$TRELLIS_MODELS_DIR/facebook/dinov2-vitl14"
-  if [[ -d "$dino_dir" && -n "$(ls -A "$dino_dir" 2>/dev/null)" ]]; then
-    echo "  DINOv2 ViT-L14 already present, skipping."
-  else
-    mkdir -p "$dino_dir"
-    hf_download "facebook/dinov2-vitl14" "$dino_dir"
-  fi
-
-  echo "  Trellis done."
+  echo "  Trellis2 done."
 }
 
 # ---- main ------------------------------------------------------------------

@@ -16,7 +16,7 @@ services:
   #                      and mount it (see below) for multi-user mode.
   #
   # Optional env vars:
-  #   TRELLIS_MODELS_DIR   — host path to a shared models folder (~40 GB)
+  #   TRELLIS_MODELS_DIR   — host path to a shared models folder (~29 GB)
   #                          Defaults to docker/models/trellis (populated by download_models.sh)
   # -----------------------------------------------------------------------
   comfyui-trellis:
@@ -34,7 +34,8 @@ services:
       - ${TRELLIS_MODELS_DIR:-./models/trellis}:/app/models
       - ${TRELLIS_OUTPUT_DIR:-./output/trellis}:/app/output
       - ${TRELLIS_INPUT_DIR:-./input/trellis}:/app/input
-      # ---- HuggingFace model cache (Trellis, DINOv2, BiRefNet) ----
+      # ---- HuggingFace Hub cache (ControlNet preprocessor downloads) ----
+      # Trellis weights are not cached here: download_models.sh puts them in /app/models.
       - trellis-hf-cache:/home/comfy/.cache/huggingface
       # ---- quickymesh persistent state ----
       # NOTE: Docker Compose resolves ./pipeline_root relative to CWD at launch,
@@ -89,5 +90,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  # Persists HuggingFace model cache (Trellis, DINOv2, BiRefNet etc.) across container restarts
+  # Persists the HuggingFace Hub cache (ControlNet preprocessor downloads) across container restarts
   trellis-hf-cache:

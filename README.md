@@ -26,11 +26,11 @@ Queue up as many pipelines as you want — background worker threads drain them 
 | OS | Windows 10/11 or Linux. macOS not supported (CUDA required). |
 | Python | **3.12+** (for the server and CLI) |
 | NVIDIA GPU | **8 GB+ VRAM** for FLUX / restyle; **16 GB+ VRAM** for Trellis. RTX 3000 series or newer recommended. |
-| NVIDIA driver | **550+** (CUDA 12.x) |
+| NVIDIA driver | **580+** (CUDA 13.0 or newer) |
 | Docker | Docker Desktop (Windows) or Docker Engine (Linux) with GPU passthrough |
 | WSL 2 | Required on Windows for Docker with NVIDIA GPU support |
 | Blender | Included in the Docker image — nothing to install on the host. |
-| Disk | **~60 GB** free for Docker image (~20 GB) + model weights (~40 GB) |
+| Disk | **~50 GB** free for Docker image (~20 GB) + model weights (~29 GB) |
 
 **Windows users:** Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and enable the WSL 2 backend. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for GPU passthrough inside Docker.
 
@@ -141,7 +141,7 @@ bash docker/build_run.sh build
 
 ### Step 3 — Download model weights
 
-Models are not bundled in the image (~40 GB total). Run once:
+Models are not bundled in the image (~29 GB total). Run once:
 
 ```bash
 # Download everything (FLUX.2 klein + restyle + Trellis)
@@ -151,12 +151,10 @@ bash docker/download_models.sh
 bash docker/download_models.sh flux      # FLUX.2 klein 4B (~12.5 GB)
 bash docker/download_models.sh flux-dev  # optional: FLUX.1-dev FP8 (~17 GB, non-commercial)
 bash docker/download_models.sh restyle   # ControlNet Canny + Juggernaut-XL (~8 GB)
-bash docker/download_models.sh trellis   # Trellis2 + DINOv2 (~25 GB)
+bash docker/download_models.sh trellis   # Native Trellis2 + DINOv3 + BiRefNet (~8.5 GB)
 ```
 
-> **FLUX.1-dev** (optional) requires accepting the license at [huggingface.co/black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) and logging in with `huggingface-cli login` first.
->
-> **Trellis weights** also download automatically on first container start if you skip the `trellis` target above.
+> **FLUX.1-dev** (optional) requires accepting the license at [huggingface.co/black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) and logging in with `hf auth login` first.
 
 ### Step 4 — Start the container
 
@@ -205,11 +203,10 @@ bash docker/build_run.sh logs
 
 ### Just want a working Trellis2 + ComfyUI?
 
-Installing Trellis2 into a native ComfyUI setup is notoriously fiddly — custom
-wheels, CUDA toolchain matching, PyTorch versions, extension dependencies, the
-lot. If you don't care about the quickymesh pipeline and just want a ComfyUI
-instance with Trellis2 working out of the box, this container is a reasonable
-way to get there:
+ComfyUI (`v0.50.0+`) includes native pure-PyTorch TRELLIS.2 support (no custom
+extension wheels or non-commercial `nvdiffrast` dependencies). If you don't care
+about the quickymesh pipeline and just want a ComfyUI instance with Trellis2
+working out of the box, this container is a reasonable way to get there:
 
 1. Follow the Docker setup above through Step 4 (you can leave `GEMINI_API_KEY`
    blank in `docker/.env`).
@@ -246,8 +243,8 @@ The repo already applies two related settings:
 
 - ComfyUI starts with `--disable-pinned-memory`, so it does not lock most of the
   VM's RAM. Override with `COMFYUI_EXTRA_ARGS` in `docker/.env`.
-- Both Trellis workflows use `keep_models_loaded: false`, so Trellis and the
-  concept art model are not held in memory together.
+- quickymesh asks ComfyUI to unload its models when switching between Trellis and
+  concept art, so the two are not held in memory together.
 
 ---
 
@@ -336,27 +333,28 @@ The ComfyUI workflow JSONs live in `comfyui_workflows/`. Most settings are fixed
 
 | Setting | Node | Default | Notes |
 |---|---|---|---|
-| `pipeline_type` | Generator | `"512"` | Voxel resolution: `"512"` or `"768"`. Higher = more geometric detail, more VRAM. |
-| `sparse_structure_steps` | Generator | `12` | Step count for the sparse structure diffusion pass. Lower (e.g. `6`) = faster, less accurate overall shape. |
-| `shape_steps` | Generator | `12` | Step count for the detailed shape SLat diffusion pass. Lower = faster, less surface detail. |
-| `max_views` | Generator | `4` | Number of viewpoints sampled during generation. Higher = more geometrically consistent from all angles, slower. |
-| `low_vram` | LoadModel | `false` | Set `true` on 16 GB cards if you get OOM errors during mesh generation. |
-| `dual_contouring_resolution` | Remesh | `"Auto"` | Force `"256"` for faster remesh, `"512"` for more detail. |
-| `keep_models_loaded` | LoadModel | `false` | `true` keeps Trellis models loaded between meshes: faster, but they share memory with the concept art model. |
+| `steps` | KSampler (`13`) | `12` | Structure sampling steps. Lower = faster, less accurate overall shape. |
+| `steps` | KSampler (`18`, `20`) | `20`, `12` | Shape sampling steps, before and after upsampling. Lower = faster, less surface detail. |
+| `target_resolution` | Trellis2UpsampleStage | `1024` | Voxel resolution of the upsampled shape, `1024`–`2048`. Higher = more detail, more VRAM. |
+| `resolution` | RemeshMesh | `512` | Remesh grid resolution. Lower (e.g. `256`) = faster and less memory, less detail before decimation. |
+| `target_face_count` | DecimateMesh | `8000` | Set per pipeline from `num_polys`; the value in the file is overridden. |
 
 ### Texturing (`trellis_texture.json`)
 
 | Setting | Node | Default | Notes |
 |---|---|---|---|
-| `texture_size` | Texturing | `4096` | Output texture atlas resolution: `512`/`1024`/`2048`/`4096`. Lower = faster, smaller file. A pipeline's ship class overrides it. |
-| `texture_steps` | Texturing | `12` | Diffusion step count for texture generation. Lower = faster but lower quality. |
-| `resolution` | Texturing | `1024` | Multi-view render resolution used during texturing. Lower = faster. |
-| `front_axis` | Texturing | `"z"` | Orientation of the input image relative to the mesh. Change to `"x"` or `"y"` if the texture appears rotated. |
-| `keep_models_loaded` | LoadModel | `false` | Same as above, for texture passes. |
+| `resolution` | UnwrapMesh | `4096` | Atlas size the UV charts are packed for. Keep equal to `texture_size`. A pipeline's ship class overrides both. |
+| `texture_size` | BakeTextureFromVoxel | `4096` | Output texture resolution. Lower = faster, smaller file. |
+| `steps` | KSampler (`24`) | `12` | Texture sampling steps. Lower = faster but lower quality. |
+
+Nodes `1`–`21` are the same in both files, and quickymesh runs both with the same
+seed: the texturing pass re-creates the generated shape and bakes its colours onto
+the mesh. If you change one of these nodes in one file, make the same change in the
+other, or the texture will not line up with the mesh.
 
 ### VRAM notes
 
-With `keep_models_loaded: false` (default), Trellis reloads its models for each mesh and texture pass. That costs load time per pass but keeps memory use low. When the next GPU task is a different kind (for example concept art after meshing), quickymesh also asks ComfyUI to unload its models first.
+ComfyUI loads and offloads the Trellis models itself. When the next GPU task is a different kind (for example concept art after meshing), quickymesh asks ComfyUI to unload its models first. If you still run out of memory while meshing, lower the RemeshMesh `resolution` and keep `target_resolution` at `1024`.
 
 ---
 
@@ -444,10 +442,12 @@ PipelineState (state.json)   — Pydantic model, saved to disk after every mutat
 
 Docker is the **supported install path** for quickymesh — everything below is at
 your own risk and is not covered by issue triage. That said, if you'd rather run
-ComfyUI + Trellis natively on Windows (no Docker), the community video below walks
-through the ComfyUI + Trellis2 side of the install:
-
-- **[Installing Trellis2 for ComfyUI on Windows](https://www.youtube.com/watch?v=OkK-BfLiS2Q)** — *Atelier Darren, Jan 2026*. Not affiliated with this project. Covers ComfyUI + Trellis2 only; you'll still need to install Blender separately, set `BLENDER_PATH` and `COMFYUI_OUTPUT_DIR` in your environment, and run `python api_server.py` yourself. FLUX and ControlNet restyle weights are also your responsibility (see `docker/download_models.sh` for the URLs and target paths).
+ComfyUI + Trellis natively on Windows (no Docker), install ComfyUI `v0.50.0` with a
+cu130 build of PyTorch. TRELLIS.2 support is built in, so no Trellis custom nodes
+are needed. You'll still need to install Blender separately, set `BLENDER_PATH` and
+`COMFYUI_OUTPUT_DIR` in your environment, download the model weights (see
+`docker/download_models.sh` for the URLs and target paths), and run
+`python api_server.py` yourself.
 
 
 ---
@@ -468,10 +468,11 @@ each of the following and make sure your use complies with its terms:
 | **FLUX.2 klein 4B** (weights) and VAE | Local concept art backend (default) | Apache-2.0 | ✅ |
 | **Qwen3-4B** (weights) | Text encoder for FLUX.2 klein | Apache-2.0 | ✅ |
 | **FLUX.1-dev** (weights) | Optional local concept art backend | FLUX.1 [dev] Non-Commercial License | ❌ Not permitted without a paid license from [Black Forest Labs](https://blackforestlabs.ai/) |
-| **Trellis / Trellis2** (weights) | 3D mesh generation | See the model card on [HuggingFace](https://huggingface.co/microsoft/TRELLIS-image-large) | Verify before commercial use |
+| **TRELLIS.2** (weights & VAEs via `Comfy-Org/TRELLIS.2`, `Comfy-Org/Pixal3D`) | 3D mesh generation & texturing | MIT | ✅ |
+| **DINOv3** (`dino_v3_L_naf_fp32.safetensors`) | Vision encoder for TRELLIS.2 conditioning | [Meta DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | Permitted with use-based restrictions: no military or warfare use, among others. If you redistribute the DINO materials, include the license and display "Built with DINOv3" |
+| **BiRefNet** (`Comfy-Org/BiRefNet`) | Background removal for 3D conditioning | MIT | ✅ |
 | **Juggernaut-XL** (weights) | ControlNet restyle | CreativeML Open RAIL++-M | Permitted with use-based restrictions |
 | **ControlNet Canny SDXL** (weights) | ControlNet restyle | OpenRAIL / Apache-2.0 (varies by variant) | Verify variant before use |
-| **DINOv2** (weights, used internally by Trellis) | 3D mesh generation | Apache-2.0 | ✅ |
 | **ComfyUI** | Workflow runtime in the Docker image | GPL-3.0 | ✅ (invoked as a separate process) |
 | **Blender** | Headless mesh cleanup, screenshots | GPL-3.0 | ✅ (invoked as a subprocess, not linked) |
 | **Gemini API** | Cloud concept art backend | Google API Terms of Service + Gemini additional terms | ✅ subject to Google's terms and per-request billing |
@@ -479,7 +480,8 @@ each of the following and make sure your use complies with its terms:
 
 The most important item above is **FLUX.1-dev**, which is the only dependency with
 an outright non-commercial restriction. It is not used unless you select it with
-`LOCAL_CONCEPT_MODEL=flux1_dev`.
+`LOCAL_CONCEPT_MODEL=flux1_dev`. Native ComfyUI TRELLIS.2 runs on pure PyTorch
+with zero `nvdiffrast` or `nvdiffrec_render` dependencies.
 
 This list is provided in good faith but is **not legal advice**. License terms for
 model weights in particular change over time — verify the current terms on each

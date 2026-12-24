@@ -27,8 +27,17 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 - The concept art prompt suffix asks for a white seamless background with no
   ground, shadow or scenery and the whole object in frame.
 - Review cameras are framed to the mesh's bounding box.
-- ComfyUI starts with `--disable-pinned-memory`, and the Trellis workflows no
-  longer keep models loaded.
+- ComfyUI starts with `--disable-pinned-memory`.
+- Mesh generation and texturing use the TRELLIS.2 nodes built into ComfyUI
+  v0.50.0 instead of `visualbruno/ComfyUI-Trellis2`, which removes the
+  non-commercial `nvdiffrast` dependency. **Upgrading:** weights no longer
+  download on first run, so run `download_models.sh trellis` before starting the
+  container. If you share models through `extra_model_paths.yaml`, add a
+  `background_removal` entry. For a 3D pipeline that was between meshing and
+  texturing, delete its folder under `pipeline_root/pipelines/` and submit it
+  again; cancelling it does not free the name.
+- The Docker image uses CUDA 13.0 and PyTorch cu130, as ComfyUI v0.50.0 requires.
+  The host needs NVIDIA driver 580 or newer.
 
 ### Fixed
 
