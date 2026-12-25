@@ -1045,7 +1045,7 @@ def test_blender_mirrored_faces_sharing_an_island_are_painted_from_starboard(tmp
     top = np.zeros((256, 256, 3), int)
     top[:, :128], top[:, 128:] = red, blue
     albedo, stats = _paint_and_project(tmp_path, stock_blender, [starboard, port], {"top": top}, 128)
-    assert stats["views_projected"] == ["top"] and stats["uv_covered_frac"] > 0.95
+    assert stats["views_projected"] == ["top"] and stats["uv_covered_frac"] == 1.0
     reds, blues = (int((np.abs(albedo - np.array(colour)).max(axis=2) <= 3).sum()) for colour in (red, blue))
     assert reds == 0 and blues > 5000
 
@@ -1058,7 +1058,23 @@ def test_blender_high_angle_power_keeps_sloped_surfaces_covered(tmp_path, stock_
     red = (200, 40, 40)
     albedo, stats = _paint_and_project(tmp_path, stock_blender, [slope], {"top": red}, 64, angle_power=24.0)
     assert np.abs(albedo[10:54, 10:54] - np.array(red)).max() <= 3
-    assert stats["dominant_view_shares"]["top"] > 0.95      # rays may miss the open panel's very border
+    assert stats["dominant_view_shares"] == {"top": 1.0, "fallback": 0.0}
+
+
+@pytest.mark.skipif(_blender() is None, reason="Blender not available")
+def test_blender_island_borders_on_hull_edges_are_painted(tmp_path, stock_blender):
+    """Every texel up to an island's border shows the paint, even where that border is a silhouette edge."""
+    turn = np.radians(25)
+    faces, islands = [], {}
+    for name, quad, uvs, _ in _box_faces():
+        faces.append([((x * np.cos(turn) - y * np.sin(turn), x * np.sin(turn) + y * np.cos(turn), z), uv)
+                      for (x, y, z), uv in zip(quad, uvs)])
+        islands[name] = np.array([(255 * (1 - v), 255 * u) for u, v in uvs])
+    red = (200, 40, 40)
+    albedo, _ = _paint_and_project(tmp_path, stock_blender, faces, dict.fromkeys(to.GRID_VIEWS, red), 256)
+    for name in ("top", "starboard", "rear", "front"):
+        (y0, x0), (y1, x1) = np.floor(islands[name].min(0)).astype(int), np.ceil(islands[name].max(0)).astype(int)
+        assert np.abs(albedo[y0:y1 + 1, x0:x1 + 1] - np.array(red)).max() <= 3, name
 
 
 @pytest.mark.skipif(_blender() is None, reason="Blender not available")

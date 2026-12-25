@@ -36,6 +36,7 @@ import toon_ortho as to  # noqa: E402
 OCCLUSION_TOL = 0.014
 UV_BLEED_PX = 1.0  # texels this close to a UV triangle are painted too, unless another one is closer
 UV_TIE_PX = 1e-6  # nearer by less than this is a tie; the first triangle keeps the texel
+BORDER_INSET = 1e-3  # least barycentric weight, so occlusion rays start inside the triangle, not on its edge
 INK_RGB = np.array([0.02, 0.03, 0.05], dtype=np.float32)
 DIAG_COLORS = {
     "top": (0.20, 0.55, 0.95), "side": (0.20, 0.80, 0.38), "rear": (0.96, 0.58, 0.14),
@@ -101,7 +102,8 @@ def rasterize_uv_maps(me, tex_px):
             w[closer, i], w[closer, j] = 1.0 - s[closer], s[closer]
         take = (off_px <= UV_BLEED_PX) & (off_px < nearest[y0:y1 + 1, x0:x1 + 1] - UV_TIE_PX)
         iy, ix = np.where(take)
-        a, b, c = w[iy, ix].T
+        inset = np.maximum(w[iy, ix], BORDER_INSET)
+        a, b, c = (inset / inset.sum(axis=1, keepdims=True)).T
         iy = iy + y0
         ix = ix + x0
         vi = tri.vertices
