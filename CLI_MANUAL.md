@@ -193,6 +193,53 @@ The status line updates whenever any per-image status changes. Press `q` + Enter
 
 ---
 
+## Toon re-texturing from orthographic views (`scripts/toon_ortho.py`)
+
+A standalone tool (it does not talk to the API server) that re-textures a symmetrised hull in a crisp 2D toon style. The hull is rendered from exact orthographic views, an image model repaints them, and the repainted views are locked back onto the mesh silhouette and projected onto the hull's UV atlas. Because every view comes from the 3D hull, guns, engine openings and trim line up, and there is no blank underside.
+
+Views: **top** (+Z), **side** (starboard +X, mirrored to port), **rear** (-Y), **front** (+Y) and optionally **bottom** (-Z). Convention: nose +Y, dorsal +Z, starboard +X (use `--yaw-deg` if your hull lies along X). The four main views are assembled into one coupled 2x2 sheet (`top | side` over `rear | front`) so panel lines, trim and stripes stay consistent across views. `bottom` is its own tile; leave it out and the belly comes from the fallback albedo.
+
+Needs Blender (`BLENDER_PATH` / `defaults.yaml`, or `--blender`), CPU only. `export-guides`, `project` and `prompt` never need an API key.
+
+### 1. Export guides
+
+```bash
+python scripts/toon_ortho.py export-guides hull.fbx guides/ \
+    --albedo flat_albedo.png --include-bottom --description "wedge fighter"
+```
+
+Per view, in `guides/`: `<view>_guide.png` (flat colour on pure white), `<view>_mask.png` (exact silhouette), `<view>_relief.png` and `<view>_guide_shaded.png` (a depth-relief cue so recessed engine openings, gun housings and the sloped bridge visor are unmistakable), plus `ortho_rig.json`, `coupled_2x2_guide.png` and the silhouette-lock prompts `repaint_prompt_coupled_2x2.txt` / `repaint_prompt_<view>.txt`.
+
+### 2. Repaint
+
+**Free / external workflow:** feed `coupled_2x2_guide.png` and `repaint_prompt_coupled_2x2.txt` (plus an optional style-reference image, used for palette and line weight only) to any image tool, e.g. Nano Banana or Antigravity. Save the result as e.g. `repainted.png`. Redo a single drifted view from its `repaint_prompt_<view>.txt` and `<view>_guide_shaded.png`, saving it as `<view>_repainted.png`.
+
+**Optional Gemini Flash inside quickymesh** (needs `GEMINI_API_KEY`; uses `gemini.model` from `defaults.yaml`):
+
+```bash
+python scripts/toon_ortho.py repaint-gemini guides/ repainted/ --style-ref concept.png --description "wedge fighter"
+```
+
+It repaints the sheet, slices it, checks every view against the IoU gate (below) and re-repaints only the views that drifted, up to `--max-retries` times (default 2). `repainted/` is then a valid `--repainted-dir`.
+
+### 3. Project
+
+```bash
+python scripts/toon_ortho.py project hull.fbx guides/ out/ \
+    --repainted-sheet repainted.png [--repainted-dir tiles/] \
+    --fallback-albedo flat_albedo.png [--crease-mask geo_crease.png] [--emissive]
+```
+
+(`project-repainted` is an alias.) Per-view `<view>_repainted.png` files in `--repainted-dir` override the same view in the sheet.
+
+For each view the tool extracts the foreground (enclosed pure-white cutouts such as a spoiler arch count as background; off-white trim stays hull), snaps it onto the Blender silhouette with a 2D translation + scale fit, clips it strictly to that silhouette (with a few pixels of edge inpainting so grazing texels never sample white), then applies the **IoU quality gate**: registered IoU must be at least 0.94 for `top`/`side`/`bottom` and 0.88 for `rear`/`front` (override with `--thresholds '{"rear": 0.9}'`). Views that fail are not projected (their area uses the fallback albedo) unless you pass `--allow-failed-views`; the stats say which views to repaint again (`retry`) or to give up on (`fallback`, IoU below 0.60).
+
+Passing views are projected with occlusion testing, X-symmetry for the side view and `|n.v|^p` weighting (`--angle-power`, default 6). The optional crease mask is composited only where projection confidence is low, so already-inked surfaces are not inked twice.
+
+Outputs in `out/`: `toon_albedo.png`, `toon_emissive.png` (with `--emissive`: bright cyan accents), `toon_coverage_diag.png` (which view painted each texel; magenta = fallback), `toon_ortho_stats.json` (per-view raw and registered IoU, gate verdicts, UV coverage, dominant-view shares) and per-view `<view>_registered.png` / `<view>_align_debug.png`.
+
+---
+
 ## Tips
 
 - **Multiple pipelines:** You can queue up as many pipelines as you want. GPU-heavy tasks (FLUX, Trellis, ControlNet restyle) run one at a time via a VRAM arbiter, and each worker type (concept art / mesh / screenshots) processes one task at a time — so in practice pipelines run mostly serially on the GPU, with a little overlap between CPU-bound screenshots and GPU-bound generation. The CLI stays responsive throughout and surfaces whichever pipeline needs attention next.
