@@ -182,8 +182,8 @@ def project_repainted(mesh: Path, guides_dir: Path, out_dir: Path, repainted_she
         coverage = json.loads((Path(tmp) / "projection.json").read_text(encoding="utf-8"))
 
     stats = {
-        "views": {v: dict(p.metrics, gate_passed=gate.verdicts[v].passed, gate_action=gate.verdicts[v].action,
-                          threshold=gate.verdicts[v].threshold) for v, p in processed.items()},
+        "views": {v: dict(p.metrics, gate_passed=gate.verdicts[v].passed, threshold=gate.verdicts[v].threshold)
+                  for v, p in processed.items()},
         "gate": gate.to_dict(),
         "views_projected": used,
         **coverage,
@@ -220,7 +220,8 @@ def repaint_gemini(guides_dir: Path, out_dir: Path, worker: ImageRepainter,
 
     Writes `coupled_2x2_repainted.png`, the best-scoring `<view>_repainted.png` per
     view and `repaint_report.json` into `out_dir` as soon as each is known, so an API
-    error never loses finished views; earlier results in `out_dir` are cleared first.
+    error never loses finished views.  Earlier results in `out_dir` are cleared once
+    the new sheet has arrived.
     `out_dir` is then a valid `--repainted-dir` for `project-repainted`.
     """
     to.resolve_thresholds(thresholds)
@@ -235,8 +236,6 @@ def repaint_gemini(guides_dir: Path, out_dir: Path, worker: ImageRepainter,
 
     out_dir.mkdir(parents=True, exist_ok=True)
     sheet_path, report_path = out_dir / "coupled_2x2_repainted.png", out_dir / "repaint_report.json"
-    for stale in (sheet_path, report_path, *(out_dir / f"{v}_repainted.png" for v in to.ALL_VIEWS)):
-        stale.unlink(missing_ok=True)
 
     metrics: dict[str, dict] = {}
     attempts = dict.fromkeys(views, 0)
@@ -256,6 +255,8 @@ def repaint_gemini(guides_dir: Path, out_dir: Path, worker: ImageRepainter,
         record(view, tile.resize((res, res), Image.Resampling.LANCZOS))
 
     sheet = _call(worker, [sheet_guide, *style_bytes], to.build_sheet_prompt(description, style_notes, has_style))
+    for stale in (sheet_path, report_path, *(out_dir / f"{v}_repainted.png" for v in to.ALL_VIEWS)):
+        stale.unlink(missing_ok=True)
     sheet.save(sheet_path)
     sheet_bytes = _png_bytes(sheet)
     for v, tile in ti.slice_grid(sheet, res).items():

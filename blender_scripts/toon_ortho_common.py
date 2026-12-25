@@ -24,7 +24,7 @@ def script_args():
 
 
 def import_mesh(path):
-    """Import the first mesh of a .fbx/.glb/.gltf/.obj into an empty scene, transforms applied."""
+    """Import the meshes of a .fbx/.glb/.gltf/.obj into an empty scene, world transforms baked in."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ext = os.path.splitext(path)[1].lower()
     if ext == ".fbx":
@@ -38,6 +38,16 @@ def import_mesh(path):
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not meshes:
         raise SystemExit(f"no mesh found in {path}")
+    bpy.context.view_layer.update()
+    worlds = [o.matrix_world.copy() for o in meshes]
+    for o, world in zip(meshes, worlds):
+        o.animation_data_clear()
+        o.parent = None
+        o.data = o.data.copy()
+        o.data.transform(world)
+        if world.determinant() < 0:
+            o.data.flip_normals()
+        o.matrix_world = Matrix.Identity(4)
     if len(meshes) > 1:
         bpy.ops.object.select_all(action="DESELECT")
         for o in meshes:
@@ -45,12 +55,7 @@ def import_mesh(path):
         bpy.context.view_layer.objects.active = meshes[0]
         bpy.ops.object.join()
         meshes = [bpy.context.view_layer.objects.active]
-    obj = meshes[0]
-    bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    return obj
+    return meshes[0]
 
 
 def yaw_mesh(obj, yaw_deg):

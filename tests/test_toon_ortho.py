@@ -6,6 +6,7 @@ Pure numpy/Pillow; Blender is only touched in the (skipped-if-absent) smoke test
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 import io
 import json
@@ -195,7 +196,7 @@ def test_per_view_file_overrides_the_sheet(tmp_path):
 
 
 def test_white_cutout_is_background_where_the_mesh_has_a_hole():
-    mask = to.extract_foreground_mask(ship_image(256), ship_mask())
+    mask = to.process_view("top", ship_image(256), ship_mask()).reg_mask
     assert not mask[128 + 40, 128]          # centre of the spoiler arch hole
     assert mask[128 - 45, 128]              # ivory trim inside the silhouette
     assert mask[128, 128 - 30]              # hull
@@ -214,8 +215,8 @@ def test_white_panel_on_solid_hull_is_kept(arch):
 
 def test_float_and_uint8_inputs_agree():
     im, ref = ship_image(128), ship_mask(128)
-    a = to.extract_foreground_mask(im, ref)
-    b = to.extract_foreground_mask(np.asarray(im, dtype=np.float32) / 255.0, ref)
+    a = to.process_view("top", im, ref).reg_mask
+    b = to.process_view("top", np.asarray(im, dtype=np.float32) / 255.0, ref).reg_mask
     assert np.array_equal(a, b)
 
 
@@ -286,9 +287,7 @@ def test_gate_default_thresholds_and_verdicts():
     })
     assert not rep.passed
     assert rep.failed_views == ["side", "front"]
-    assert rep.retry_views == ["side"]
-    assert rep.fallback_views == ["front"]
-    assert rep.verdicts["rear"].passed and rep.verdicts["rear"].action == "accept"
+    assert rep.verdicts["rear"].passed
     d = rep.to_dict()
     assert d["failed_views"] == ["side", "front"] and d["views"]["side"]["threshold"] == 0.94
     json.dumps(d)
@@ -326,7 +325,7 @@ def test_clip_leaves_no_white_bleed_and_no_overhang():
     d.arc([128 - 60, 128 - 112, 128 + 60, 128 + 112], 20, 340, fill=(10, 200, 10), width=3)  # halo stroke outside
     rgb = np.asarray(im, dtype=np.float32) / 255.0
     reg_rgb, reg_mask, _ = to.register_to_mask(rgb, ref)
-    clean, valid = to.clip_to_silhouette(reg_rgb, reg_mask, ref, edge_dilate_px=4)
+    clean, valid = to.clip_to_silhouette(reg_rgb, reg_mask, ref)
 
     assert valid[ref].all()                       # whole Blender silhouette is sampleable
     assert np.all(clean[~valid] == 1.0)           # everything beyond the dilated silhouette is reset to white
@@ -336,10 +335,42 @@ def test_clip_leaves_no_white_bleed_and_no_overhang():
     assert not (near_white & ~ivory_ok).any()
 
 
-def test_clip_of_an_empty_repaint_is_white():
+def test_clip_of_an_empty_repaint_offers_nothing_to_sample():
     ref = ship_mask(64)
     clean, valid = to.clip_to_silhouette(np.ones((64, 64, 3), np.float32), np.zeros((64, 64), bool), ref)
-    assert np.all(clean == 1.0) and valid[ref].all()
+    assert np.all(clean == 1.0) and not valid.any()
+
+
+def _hull_with_barrel(res, width, colour):
+    """A 60% x 40% hull block with a thin part of `width` sticking 23% out of its nose; None leaves it out."""
+    im = Image.new("RGB", (res, res), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    top = int(res * 0.4)
+    d.rectangle([int(res * 0.2), top, int(res * 0.8), int(res * 0.8)], fill=HULL)
+    if colour:
+        d.rectangle([res // 2, top - int(res * 0.23), res // 2 + width - 1, top - 1], fill=colour)
+    return im, top
+
+
+@pytest.mark.parametrize("res", [256, 1024])
+def test_a_part_the_repaint_left_out_is_not_sampled_as_white(res):
+    width = res * 12 // 1024
+    full, top = _hull_with_barrel(res, width, HULL)
+    ref = np.asarray(full).min(axis=2) < 255
+    pv = to.process_view("top", _hull_with_barrel(res, width, None)[0], ref)
+    assert to.evaluate_gate({"top": pv.metrics}).passed
+    assert not pv.valid[top - int(res * 0.2):top - int(res * 0.05), res // 2:res // 2 + width].any()
+    assert np.allclose(pv.rgb[pv.valid], np.array(HULL) / 255.0, atol=0.03)
+
+
+@pytest.mark.parametrize("res,width", [(1024, 3), (1024, 4), (256, 1), (256, 2)])
+def test_a_thin_barrel_keeps_its_own_colour(res, width):
+    red = (200, 40, 40)
+    im, top = _hull_with_barrel(res, width, red)
+    pv = to.process_view("top", im, np.asarray(im).min(axis=2) < 255)
+    barrel = slice(top - int(res * 0.22), top - 6), slice(res // 2, res // 2 + width)
+    assert pv.valid[barrel].all()
+    assert np.allclose(pv.rgb[barrel], np.array(red) / 255.0, atol=0.03)
 
 
 def test_inpaint_nearest_spreads_colour_only_into_the_region():
@@ -349,7 +380,8 @@ def test_inpaint_nearest_spreads_colour_only_into_the_region():
     known[3, 3] = True
     region = np.zeros((8, 8), bool)
     region[2:5, 2:5] = True
-    out = to.inpaint_nearest(rgb, known, region)
+    out, reached = to.inpaint_nearest(rgb, known, region, 64)
+    assert np.array_equal(reached, region)
     assert np.allclose(out[2:5, 2:5], (1, 0, 0))
     assert np.all(out[0] == 0)
 
@@ -614,6 +646,22 @@ def test_repaint_gemini_api_error_keeps_paid_tiles_and_drops_stale_ones(tmp_path
     assert saved["views_missing"] == ["bottom"] and set(saved["views"]) == set(to.GRID_VIEWS)
 
 
+def test_repaint_gemini_failed_first_call_leaves_the_folder_untouched(tmp_path):
+    g = _write_guides(tmp_path)
+    out = tmp_path / "rep"
+    wf.repaint_gemini(g, out, FakeWorker())
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+
+    class NoQuota:
+        def modify_images(self, images, instruction):
+            raise RuntimeError("quota")
+
+    with pytest.raises(RuntimeError, match="quota"):
+        wf.repaint_gemini(g, out, NoQuota())
+    assert "rear_repainted.png" in before
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+
+
 def test_repaint_gemini_rejects_bad_thresholds_before_paying(tmp_path):
     w = FakeWorker()
     with pytest.raises(ValueError):
@@ -819,15 +867,15 @@ def _blender():
     return p if p.exists() else (Path(shutil.which("blender")) if shutil.which("blender") else None)
 
 
-def _write_box_obj(path):
+def _box_faces():
     """
     Box 0.4 x 1.0 x 0.3 (X, Y, Z), every face on its own UV island.
 
-    OBJ files are Y-up, so hull (x, y, z) is written as (x, z, -y).  Returns the
-    centre of each face's island as a fraction of the texture (column, row).
+    Yields (name, corners counter-clockwise seen from outside, their UVs, island
+    centre as a fraction of the texture (column, row)).
     """
     x, y, z = 0.2, 0.5, 0.15
-    faces = {   # counter-clockwise seen from outside
+    faces = {
         "top": [(-x, -y, z), (x, -y, z), (x, y, z), (-x, y, z)],
         "bottom": [(-x, y, -z), (x, y, -z), (x, -y, -z), (-x, -y, -z)],
         "starboard": [(x, -y, -z), (x, y, -z), (x, y, z), (x, -y, z)],
@@ -835,17 +883,62 @@ def _write_box_obj(path):
         "front": [(x, y, -z), (-x, y, -z), (-x, y, z), (x, y, z)],
         "rear": [(-x, -y, -z), (x, -y, -z), (x, -y, z), (-x, -y, z)],
     }
-    corners = sorted({c for quad in faces.values() for c in quad})
-    lines = [f"v {a} {c} {-b}" for a, b, c in corners]
-    polys, centres = [], {}
     for n, (name, quad) in enumerate(faces.items()):
         u0, v0 = (n % 3) / 3 + 0.04, (n // 3) / 2 + 0.05
         u1, v1 = u0 + 0.25, v0 + 0.4
-        lines += [f"vt {u} {v}" for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))]
-        polys.append("f " + " ".join(f"{corners.index(c) + 1}/{4 * n + k + 1}" for k, c in enumerate(quad)))
-        centres[name] = ((u0 + u1) / 2, 1 - (v0 + v1) / 2)
-    path.write_text("\n".join(lines + polys) + "\n")
-    return centres
+        yield name, quad, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)], ((u0 + u1) / 2, 1 - (v0 + v1) / 2)
+
+
+def _write_box_obj(folder):
+    """OBJ files are Y-up, so hull (x, y, z) is written as (x, z, -y)."""
+    lines = []
+    for n, (_, quad, uvs, _) in enumerate(_box_faces()):
+        lines += [f"v {a} {c} {-b}" for a, b, c in quad] + [f"vt {u} {v}" for u, v in uvs]
+        lines.append("f " + " ".join(f"{4 * n + k}/{4 * n + k}" for k in range(1, 5)))
+    path = folder / "hull.obj"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _write_parented_box_gltf(folder):
+    """
+    The same box in two mesh nodes (three faces each) under a root node that turns
+    it 90 degrees about the up axis, doubles its size and mirrors it.
+
+    glTF is Y-up: hull (x, y, z) is world (x, z, -y) = R * S * local with R the
+    quarter turn (a, b, c) -> (c, b, -a) and S = (-2, 2, 2).  Corner order is
+    reversed because glTF fronts are counter-clockwise in local space.
+    """
+    faces = list(_box_faces())
+    blob, views, accessors, meshes = b"", [], [], []
+
+    def add(array, kind, **extra):
+        nonlocal blob
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": array.nbytes})
+        accessors.append({"bufferView": len(views) - 1, "count": len(array), "type": kind,
+                          "componentType": 5126 if array.dtype == np.float32 else 5125, **extra})
+        blob += array.tobytes()
+        return len(accessors) - 1
+
+    for part in (faces[:3], faces[3:]):
+        pos = np.array([(-y / 2, z / 2, x / 2) for _, q, _, _ in part for x, y, z in q],
+                       dtype=np.float32)
+        uv = np.array([(u, 1 - v) for _, _, uvs, _ in part for u, v in uvs], dtype=np.float32)
+        idx = np.array([4 * f + k for f in range(3) for k in (0, 2, 1, 0, 3, 2)], dtype=np.uint32)
+        meshes.append({"primitives": [{
+            "attributes": {"POSITION": add(pos, "VEC3", min=pos.min(0).tolist(), max=pos.max(0).tolist()),
+                           "TEXCOORD_0": add(uv, "VEC2")},
+            "indices": add(idx, "SCALAR")}]})
+    half = 0.5 ** 0.5
+    path = folder / "hull.gltf"
+    path.write_text(json.dumps({
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"children": [1, 2], "rotation": [0, half, 0, half], "scale": [-2, 2, 2],
+                   "translation": [3, 1, 0]}, {"mesh": 0}, {"mesh": 1}],
+        "meshes": meshes, "accessors": accessors, "bufferViews": views,
+        "buffers": [{"byteLength": len(blob),
+                     "uri": "data:application/octet-stream;base64," + base64.b64encode(blob).decode()}]}))
+    return path
 
 
 @pytest.fixture
@@ -860,9 +953,11 @@ def stock_blender(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(_blender() is None, reason="Blender not available")
-def test_blender_round_trip_paints_every_face_from_its_own_view(tmp_path, stock_blender):
-    obj, guides, tiles, out = (tmp_path / n for n in ("hull.obj", "guides", "tiles", "out"))
-    centres = _write_box_obj(obj)
+@pytest.mark.parametrize("write_mesh", [_write_box_obj, _write_parented_box_gltf])
+def test_blender_round_trip_paints_every_face_from_its_own_view(tmp_path, stock_blender, write_mesh):
+    guides, tiles, out = (tmp_path / n for n in ("guides", "tiles", "out"))
+    obj = write_mesh(tmp_path)
+    centres = {name: centre for name, _, _, centre in _box_faces()}
     wf.export_guides(obj, guides, res=128, include_bottom=True, blender_path=stock_blender)
 
     # silhouette sizes follow from the box and the documented margins (1.18 wide, 1.24 narrow)
@@ -880,24 +975,33 @@ def test_blender_round_trip_paints_every_face_from_its_own_view(tmp_path, stock_
         Image.fromarray(np.where(mask[:, :, None], colour, 255).astype(np.uint8)).save(tiles / f"{view}_repainted.png")
     fallback = (120, 20, 140)
     Image.new("RGB", (8, 8), fallback).save(tmp_path / "fallback.png")
-    stats = wf.project_repainted(obj, guides, out, repainted_dir=tiles, fallback_albedo=tmp_path / "fallback.png",
-                                 tex_px=96, blender_path=stock_blender)
-
-    assert stats["gate"]["failed_views"] == [] and stats["gate"]["views_missing"] == ["bottom"]
-    assert (out / "toon_coverage_diag.png").exists()
-    albedo = np.asarray(Image.open(out / "toon_albedo.png")).astype(int)
     expected = dict(top=paint["top"], starboard=paint["side"], port=paint["side"], rear=paint["rear"],
                     front=paint["front"], bottom=fallback)
-    for face, colour in expected.items():
-        cx, cy = (int(c * 96) for c in centres[face])
-        island = albedo[cy - 14:cy + 15, cx - 9:cx + 10]      # reaches close to the face's corners
-        assert np.abs(island - np.array(colour)).max() <= 3, face
+
+    def project_and_check(**kwargs):
+        stats = wf.project_repainted(obj, guides, out, repainted_dir=tiles, tex_px=96,
+                                     fallback_albedo=tmp_path / "fallback.png", blender_path=stock_blender, **kwargs)
+        albedo = np.asarray(Image.open(out / "toon_albedo.png")).astype(int)
+        for face, colour in expected.items():
+            cx, cy = (int(c * 96) for c in centres[face])
+            island = albedo[cy - 14:cy + 15, cx - 9:cx + 10]      # reaches close to the face's corners
+            assert np.abs(island - np.array(colour)).max() <= 3, face
+        return stats
+
+    stats = project_and_check()
+    assert stats["gate"]["failed_views"] == [] and stats["gate"]["views_missing"] == ["bottom"]
+    assert (out / "toon_coverage_diag.png").exists()
+
+    # a full-strength crease mask inks only the face no view painted
+    Image.new("L", (8, 8), 255).save(tmp_path / "crease.png")
+    expected["bottom"] = (5, 8, 13)
+    project_and_check(crease_mask=tmp_path / "crease.png")
 
 
 @pytest.mark.skipif(_blender() is None, reason="Blender not available")
 def test_blender_projection_still_writes_stats_when_every_view_fails(tmp_path, stock_blender):
-    obj, guides, tiles, out = (tmp_path / n for n in ("hull.obj", "guides", "tiles", "out"))
-    _write_box_obj(obj)
+    guides, tiles, out = (tmp_path / n for n in ("guides", "tiles", "out"))
+    obj = _write_box_obj(tmp_path)
     wf.export_guides(obj, guides, res=64, blender_path=stock_blender)
     tiles.mkdir()
     _box(0, 0, 9, 9).save(tiles / "rear_repainted.png")

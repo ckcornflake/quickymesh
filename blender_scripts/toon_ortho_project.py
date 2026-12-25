@@ -168,9 +168,9 @@ def main():
             idx = np.flatnonzero(ok)
             if not len(idx):
                 continue
-            ui = np.rint(u[idx]).astype(int)
-            vi_ = np.rint(v[idx]).astype(int)
-            keep = valid_px[vi_, ui]
+            x0 = np.floor(u[idx]).astype(int)
+            y0 = np.floor(v[idx]).astype(int)
+            keep = valid_px[y0, x0] & valid_px[y0, x0 + 1] & valid_px[y0 + 1, x0] & valid_px[y0 + 1, x0 + 1]
             idx = idx[keep]
             hit_ok = np.zeros(len(idx), dtype=bool)
             for k, t in enumerate(idx):
@@ -209,15 +209,14 @@ def main():
     albedo = proj_rgb * w3 + fb * (1.0 - w3)
     if crease is not None:
         gate_c = np.clip(1.0 - proj_conf / 0.55, 0.0, 1.0)
-        deep = np.clip((crease - 0.72) / 0.28, 0.0, 1.0) * 0.35
-        ink = np.where(valid, np.maximum(crease * gate_c, deep), 0.0)
+        ink = np.where(valid, crease * gate_c, 0.0)
         albedo = albedo * (1.0 - ink[:, :, None]) + INK_RGB[None, None, :] * ink[:, :, None]
-    albedo = to.inpaint_nearest(albedo, valid, ~valid, 12)
+    albedo, _ = to.inpaint_nearest(albedo, valid, ~valid, 12)
     diag = np.zeros((args.tex_px, args.tex_px, 3), dtype=np.float32)
     diag[valid & (dom < 0)] = DIAG_COLORS["fallback"]
     for vi, name in enumerate(used):
         diag[valid & (dom == vi)] = DIAG_COLORS[name]
-    diag = to.inpaint_nearest(diag, valid, ~valid, 6)
+    diag, _ = to.inpaint_nearest(diag, valid, ~valid, 6)
     np.savez(os.path.join(out_dir, "projection.npz"), albedo=albedo, diag=diag)
 
     n_valid = int(valid.sum())

@@ -220,7 +220,7 @@ Per view, in `guides/`: `<view>_guide.png` (flat colour on pure white), `<view>_
 python scripts/toon_ortho.py repaint-gemini guides/ repainted/ --style-ref concept.png --description "wedge fighter"
 ```
 
-It repaints the sheet, slices it, checks every view against the IoU gate (below) and re-repaints only the views that drifted, up to `--max-retries` times (default 2), keeping the best-scoring attempt. Single-view calls also receive the repainted sheet as a palette and trim reference. Tiles are saved as they arrive, and earlier results in the output folder are cleared at the start. The exit code is 2 if views still fail the gate. `repainted/` is then a valid `--repainted-dir`.
+It repaints the sheet, slices it, checks every view against the IoU gate (below) and re-repaints only the views that drifted, up to `--max-retries` times (default 2), keeping the best-scoring attempt. Single-view calls also receive the repainted sheet as a palette and trim reference. Tiles are saved as they arrive, and earlier results in the output folder are cleared once the new sheet has arrived. The exit code is 2 if views still fail the gate. `repainted/` is then a valid `--repainted-dir`.
 
 ### 3. Project
 
@@ -232,7 +232,7 @@ python scripts/toon_ortho.py project-repainted hull.fbx guides/ out/ \
 
 Per-view `<view>_repainted.png` files in `--repainted-dir` override the same view in the sheet.
 
-For each view the tool extracts the foreground (enclosed white counts as a cutout only where the mesh silhouette really has a hole, such as a spoiler arch; white panels on solid hull stay hull), snaps it onto the Blender silhouette with a 2D translation + scale fit, clips it strictly to that silhouette (with a few pixels of edge inpainting so grazing texels never sample white), then applies the **IoU quality gate**: registered IoU must be at least 0.94 for `top`/`side`/`bottom` and 0.88 for `rear`/`front` (override with `--thresholds '{"rear": 0.9}'`). Views that fail are not projected (their area uses the fallback albedo) and the exit code is 2; the outputs are still written, and the stats say which views to repaint again (`retry`) or to give up on (`fallback`, IoU below 0.60). Exported views you did not supply also use the fallback albedo; they are listed on the console and as `gate.views_missing`, without changing the exit code.
+For each view the tool extracts the foreground (enclosed white counts as a cutout only where the mesh silhouette really has a hole, such as a spoiler arch; white panels on solid hull stay hull), snaps it onto the Blender silhouette with a 2D translation + scale fit, clips it strictly to that silhouette (with a few pixels of edge inpainting so grazing texels never sample white; hull parts the repaint left out use the fallback albedo), then applies the **IoU quality gate**: registered IoU must be at least 0.94 for `top`/`side`/`bottom` and 0.88 for `rear`/`front` (override with `--thresholds '{"rear": 0.9}'`). Views that fail are not projected (their area uses the fallback albedo) and the exit code is 2; the outputs are still written, and the stats list the views to repaint as `gate.failed_views`. Exported views you did not supply also use the fallback albedo; they are listed on the console and as `gate.views_missing`, without changing the exit code.
 
 Passing views are projected with occlusion testing, X-symmetry for the side view and `|n.v|^p` weighting (`--angle-power`, default 6). The optional crease mask is composited only where projection confidence is low, so already-inked surfaces are not inked twice.
 

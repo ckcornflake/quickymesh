@@ -202,10 +202,11 @@ def box_blur(a: np.ndarray, radius: int) -> np.ndarray:
     return (s / (k * k)).astype(np.float32)
 
 
-def inpaint_nearest(rgb: np.ndarray, known: np.ndarray, region: np.ndarray, max_iters: int = 64) -> np.ndarray:
+def inpaint_nearest(rgb: np.ndarray, known: np.ndarray, region: np.ndarray, max_iters: int):
     """
     Spread the colours of `known` pixels outward into `region` (4-neighbour
-    average per step).  Pixels of `region` never reached keep their value.
+    average per step).  Returns the image and the mask of pixels that hold a known
+    or spread colour; pixels of `region` never reached keep their value.
     """
     out = rgb.astype(np.float32).copy()
     have = known.copy()
@@ -224,7 +225,7 @@ def inpaint_nearest(rgb: np.ndarray, known: np.ndarray, region: np.ndarray, max_
             break
         out[fill] = acc[fill] / cnt[fill, None]
         have |= fill
-    return out
+    return out, have
 
 
 # ---------------------------------------------------------------------------
@@ -291,18 +292,6 @@ def _white_cutouts(rgb: np.ndarray, ref_holes: np.ndarray) -> np.ndarray:
         return np.zeros(ref_holes.shape, dtype=bool)
     near = dilate(ref_holes, max(1, round(max(ref_holes.shape) / 128)))
     return _flood(_whitish(rgb) & near, ref_holes)
-
-
-def extract_foreground_mask(img, mask_ref: np.ndarray) -> np.ndarray:
-    """
-    Boolean foreground (ship) mask of a repainted view on a white background.
-
-    Background is the whitish region connected to the image border, plus white
-    cutouts (a hollow spoiler arch, wing struts) where the Blender silhouette
-    `mask_ref` has an interior hole.  Any other enclosed white is painted hull.
-    """
-    rgb = _to_float_rgb(img)
-    return ~_border_connected(_whitish(rgb)) & ~_white_cutouts(rgb, interior_holes(mask_ref))
 
 
 def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
@@ -436,31 +425,39 @@ def register_to_mask(rgb: np.ndarray, mask_ref: np.ndarray):
 # ---------------------------------------------------------------------------
 
 
-def clip_to_silhouette(reg_rgb: np.ndarray, reg_mask: np.ndarray, mask_ref: np.ndarray,
-                       edge_dilate_px: int = 4, core_erode_px: int = 2):
+def _trusted_paint(painted: np.ndarray, erode_px: int) -> np.ndarray:
+    """
+    `painted` without its anti-aliased / haloed rim.  Parts too thin to survive
+    the full erosion (gun barrels, fins) are eroded as far as they allow instead.
+    """
+    trusted = np.zeros_like(painted)
+    for px in range(erode_px, -1, -1):
+        trusted |= erode(painted, px) & ~dilate(trusted, 2 * erode_px)
+    return trusted
+
+
+def clip_to_silhouette(reg_rgb: np.ndarray, reg_mask: np.ndarray, mask_ref: np.ndarray):
     """
     Clip a registered view strictly to the Blender silhouette.
 
-    * Colour trusted for sampling = the registered foreground, eroded a little so
-      anti-aliased / haloed rim pixels are not trusted, inside the silhouette.
-    * That colour is spread outward over the silhouette dilated by
-      `edge_dilate_px`, so texels at grazing angles near the rim sample hull
+    * Colour trusted for sampling = the registered foreground inside the
+      silhouette, minus its rim (`_trusted_paint`).
+    * That colour is spread a short way (under 2% of the tile) over the slightly
+      dilated silhouette, so texels at grazing angles near the rim sample hull
       colour and never the white background.
-    * Everything beyond the dilated silhouette (stray overhang from the image
-      model) is reset to pure white.
+    * Everything else is pure white and not valid: stray overhang from the image
+      model, and parts of the hull it left unpainted.
 
     Returns (clean_rgb float32 (H, W, 3) in 0..1, valid_mask) where `valid_mask`
-    is the dilated silhouette the projector may sample.
+    marks the pixels the projector may sample.
     """
-    region = dilate(mask_ref, edge_dilate_px)
-    core = erode(reg_mask & mask_ref, core_erode_px)
-    if not core.any():
-        core = reg_mask & mask_ref
-    if not core.any():
-        return np.ones_like(reg_rgb, dtype=np.float32), region
-    filled = inpaint_nearest(reg_rgb, core, region)
-    clean = np.where(region[:, :, None], filled, 1.0).astype(np.float32)
-    return clean, region
+    res = max(mask_ref.shape)
+    erode_px = max(1, round(res / 512))
+    rim_px = max(4, round(res / 256))
+    trusted = _trusted_paint(reg_mask & mask_ref, erode_px)
+    filled, valid = inpaint_nearest(reg_rgb, trusted, dilate(mask_ref, rim_px),
+                                    max(rim_px + 2 * erode_px, round(res / 64)))
+    return np.where(valid[:, :, None], filled, 1.0).astype(np.float32), valid
 
 
 # ---------------------------------------------------------------------------
@@ -476,10 +473,6 @@ DEFAULT_IOU_THRESHOLDS: dict[str, float] = {
     "rear": 0.88,
     "front": 0.88,
 }
-#: Below this the image model clearly ignored the guide: retrying a single view
-#: is unlikely to help, so the verdict is "fallback" instead of "retry".
-FALLBACK_IOU = 0.60
-
 
 @dataclass
 class ViewVerdict:
@@ -488,7 +481,6 @@ class ViewVerdict:
     registered_iou: float
     threshold: float
     passed: bool
-    action: str          # "accept" | "retry" | "fallback"
     reason: str
 
 
@@ -505,20 +497,10 @@ class GateReport:
     def failed_views(self) -> list[str]:
         return [n for n, v in self.verdicts.items() if not v.passed]
 
-    @property
-    def retry_views(self) -> list[str]:
-        return [n for n, v in self.verdicts.items() if v.action == "retry"]
-
-    @property
-    def fallback_views(self) -> list[str]:
-        return [n for n, v in self.verdicts.items() if v.action == "fallback"]
-
     def to_dict(self) -> dict:
         return {
             "passed": self.passed,
             "failed_views": self.failed_views,
-            "retry_views": self.retry_views,
-            "fallback_views": self.fallback_views,
             "views_missing": self.views_missing,
             "views": {n: vars(v).copy() for n, v in self.verdicts.items()},
         }
@@ -540,7 +522,7 @@ def resolve_thresholds(overrides: Mapping[str, float] | None = None) -> dict[str
 def evaluate_gate(metrics: Mapping[str, Mapping], thresholds: Mapping[str, float] | None = None,
                   expected_views: Iterable[str] = ()) -> GateReport:
     """
-    Pass/retry/fallback verdict per view from `register_to_mask` metrics.
+    Pass/fail verdict per view from `register_to_mask` metrics.
 
     `thresholds` overrides `DEFAULT_IOU_THRESHOLDS` per view (partial dicts ok).
     Views in `expected_views` without metrics are listed as missing.
@@ -551,16 +533,9 @@ def evaluate_gate(metrics: Mapping[str, Mapping], thresholds: Mapping[str, float
         thr = limits[view]
         reg = float(m["registered_iou"])
         raw = float(m.get("raw_iou", reg))
-        if reg >= thr:
-            verdict = ViewVerdict(view, raw, reg, thr, True, "accept",
-                                  f"registered IoU {reg:.3f} >= {thr:.2f}")
-        elif reg >= FALLBACK_IOU:
-            verdict = ViewVerdict(view, raw, reg, thr, False, "retry",
-                                  f"registered IoU {reg:.3f} < {thr:.2f}: silhouette drifted, repaint this view again")
-        else:
-            verdict = ViewVerdict(view, raw, reg, thr, False, "fallback",
-                                  f"registered IoU {reg:.3f} < {FALLBACK_IOU:.2f}: guide ignored, use the fallback albedo")
-        report.verdicts[view] = verdict
+        passed = reg >= thr
+        report.verdicts[view] = ViewVerdict(view, raw, reg, thr, passed,
+                                            f"registered IoU {reg:.3f} {'>=' if passed else '<'} {thr:.2f}")
     return report
 
 
@@ -568,7 +543,7 @@ def evaluate_gate(metrics: Mapping[str, Mapping], thresholds: Mapping[str, float
 class ProcessedView:
     view: str
     rgb: np.ndarray            # cleaned, clipped, 0..1 float32
-    valid: np.ndarray          # sampleable silhouette (dilated Blender mask)
+    valid: np.ndarray          # pixels holding hull colour, safe to sample
     reg_mask: np.ndarray
     metrics: dict
 
