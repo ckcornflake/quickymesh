@@ -35,6 +35,7 @@ import toon_ortho as to  # noqa: E402
 
 OCCLUSION_TOL = 0.014
 UV_BLEED_PX = 1.0  # texels this close to a UV triangle are painted too, unless another one is closer
+UV_TIE_PX = 1e-6  # nearer by less than this is a tie; the first triangle keeps the texel
 INK_RGB = np.array([0.02, 0.03, 0.05], dtype=np.float32)
 DIAG_COLORS = {
     "top": (0.20, 0.55, 0.95), "side": (0.20, 0.80, 0.38), "rear": (0.96, 0.58, 0.14),
@@ -69,7 +70,8 @@ def rasterize_uv_maps(me, tex_px):
     nrm_map = np.zeros((tex_px, tex_px, 3), dtype=np.float32)
     nearest = np.full((tex_px, tex_px), np.inf)
 
-    for tri in me.loop_triangles:
+    # mirrored islands share texels: starboard first, so one side owns the whole island
+    for tri in sorted(me.loop_triangles, key=lambda t: -t.center.x):
         loops = tri.loops
         uvs = np.array([[uv[l].uv[0], uv[l].uv[1]] for l in loops], dtype=np.float64)
         px = uvs[:, 0] * (tex_px - 1)
@@ -80,17 +82,24 @@ def rasterize_uv_maps(me, tex_px):
         y1 = min(tex_px - 1, int(math.ceil(py.max())) + 1)
         if x1 < x0 or y1 < y0:
             continue
-        gx, gy = np.meshgrid(np.arange(x0, x1 + 1, dtype=np.float32), np.arange(y0, y1 + 1, dtype=np.float32))
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1, dtype=np.float64), np.arange(y0, y1 + 1, dtype=np.float64))
         det = (py[1] - py[2]) * (px[0] - px[2]) + (px[2] - px[1]) * (py[0] - py[2])
         if abs(det) < 1e-8:
             continue
         w0 = ((py[1] - py[2]) * (gx - px[2]) + (px[2] - px[1]) * (gy - py[2])) / det
         w1 = ((py[2] - py[0]) * (gx - px[2]) + (px[0] - px[2]) * (gy - py[2])) / det
         w2 = 1.0 - w0 - w1
-        w = np.maximum(np.stack([w0, w1, w2], axis=-1), 0.0)
-        w /= w.sum(axis=-1, keepdims=True)
-        off_px = np.hypot(w @ px - gx, w @ py - gy)
-        take = (off_px <= UV_BLEED_PX) & (off_px < nearest[y0:y1 + 1, x0:x1 + 1])
+        w = np.stack([w0, w1, w2], axis=-1)
+        off_px = np.where((w >= 0).all(axis=-1), 0.0, np.inf)
+        for i, j in ((0, 1), (1, 2), (2, 0)):  # outside: nearest point on the triangle's border
+            ex, ey = px[j] - px[i], py[j] - py[i]
+            s = np.clip(((gx - px[i]) * ex + (gy - py[i]) * ey) / (ex * ex + ey * ey), 0.0, 1.0)
+            dist = np.hypot(px[i] + s * ex - gx, py[i] + s * ey - gy)
+            closer = dist < off_px
+            off_px[closer] = dist[closer]
+            w[closer] = 0.0
+            w[closer, i], w[closer, j] = 1.0 - s[closer], s[closer]
+        take = (off_px <= UV_BLEED_PX) & (off_px < nearest[y0:y1 + 1, x0:x1 + 1] - UV_TIE_PX)
         iy, ix = np.where(take)
         a, b, c = w[iy, ix].T
         iy = iy + y0
@@ -196,7 +205,7 @@ def main():
     proj_rgb = np.zeros((args.tex_px, args.tex_px, 3), dtype=np.float32)
     proj_conf = np.zeros((args.tex_px, args.tex_px), dtype=np.float32)
     dom = np.full((args.tex_px, args.tex_px), -1, dtype=np.int32)
-    have = acc_w > 1e-8
+    have = acc_w > 0
     proj_rgb[ys[have], xs[have]] = (acc_c[have] / acc_w[have, None]).astype(np.float32)
     # smooth ramp: > ~25 deg facing any passing view -> fully trusted
     proj_conf[ys, xs] = np.where(have, np.clip((max_ndotv - to.MIN_FACING) / 0.28, 0.0, 1.0), 0.0)

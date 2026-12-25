@@ -999,28 +999,66 @@ def test_blender_round_trip_paints_every_face_from_its_own_view(tmp_path, stock_
     project_and_check(crease_mask=tmp_path / "crease.png")
 
 
-@pytest.mark.skipif(_blender() is None, reason="Blender not available")
-def test_blender_large_uv_triangles_do_not_paint_over_their_neighbours(tmp_path, stock_blender):
-    """A triangle facing up and one facing starboard share the diagonal of a big UV square."""
-    guides, tiles, out = (tmp_path / n for n in ("guides", "tiles", "out"))
-    corners = [((-.4, -.5, 0), (.1, .9)), ((.4, -.5, 0), (.1, .1)), ((.4, .5, 0), (.9, .9)), ((.4, -.5, -.6), (.9, .1))]
-    obj = tmp_path / "fold.obj"
-    obj.write_text("\n".join([f"v {x} {z} {-y}" for (x, y, z), _ in corners] + [f"vt {u} {v}" for _, (u, v) in corners]
-                             + ["f 1/1 2/2 3/3", "f 4/4 3/3 2/2"]) + "\n")
-    wf.export_guides(obj, guides, res=256, blender_path=stock_blender)
-    paint = {"top": (200, 40, 40), "side": (40, 160, 60)}
+def _paint_and_project(tmp_path, blender, faces, paint, tex_px, **kwargs):
+    """
+    Export guides for `faces` (lists of (hull position, uv) corners), fill each view's silhouette
+    with its `paint` (a colour or an image array) and project.  Returns (albedo, stats).
+    """
+    guides, tiles, out, obj = (tmp_path / n for n in ("guides", "tiles", "out", "faces.obj"))
+    corners = [c for face in faces for c in face]
+    lines = [f"v {x} {z} {-y}" for (x, y, z), _ in corners] + [f"vt {u} {v}" for _, (u, v) in corners]
+    first = 1
+    for face in faces:
+        lines.append("f " + " ".join(f"{k}/{k}" for k in range(first, first + len(face))))
+        first += len(face)
+    obj.write_text("\n".join(lines) + "\n")
+    wf.export_guides(obj, guides, res=256, blender_path=blender)
     tiles.mkdir()
     for view, colour in paint.items():
         mask = ti.load_mask(guides / f"{view}_mask.png")
         Image.fromarray(np.where(mask[:, :, None], colour, 255).astype(np.uint8)).save(tiles / f"{view}_repainted.png")
-    wf.project_repainted(obj, guides, out, repainted_dir=tiles, tex_px=512, blender_path=stock_blender)
+    stats = wf.project_repainted(obj, guides, out, repainted_dir=tiles, tex_px=tex_px, blender_path=blender, **kwargs)
+    return np.asarray(Image.open(out / "toon_albedo.png")).astype(int), stats
 
-    albedo = np.asarray(Image.open(out / "toon_albedo.png")).astype(int)
+
+@pytest.mark.skipif(_blender() is None, reason="Blender not available")
+def test_blender_large_uv_triangles_do_not_paint_over_their_neighbours(tmp_path, stock_blender):
+    """A triangle facing up and one facing starboard share the diagonal of a big UV square."""
+    a, b, c, d = (((-.4, -.5, 0), (.1, .9)), ((.4, -.5, 0), (.1, .1)), ((.4, .5, 0), (.9, .9)),
+                  ((.4, -.5, -.6), (.9, .1)))
+    paint = {"top": (200, 40, 40), "side": (40, 160, 60)}
+    albedo, _ = _paint_and_project(tmp_path, stock_blender, [[a, b, c], [d, c, b]], paint, 512)
     row, col = np.mgrid[0:512, 0:512]
     square = (np.minimum(row, col) > 56) & (np.maximum(row, col) < 455)
     past_diagonal = (row + col - 511) / 2 ** 0.5
     for colour, side in ((paint["top"], past_diagonal < -1.5), (paint["side"], past_diagonal > 1.5)):
         assert np.abs(albedo[square & side] - np.array(colour)).max() <= 3
+
+
+@pytest.mark.skipif(_blender() is None, reason="Blender not available")
+def test_blender_mirrored_faces_sharing_an_island_are_painted_from_starboard(tmp_path, stock_blender):
+    """Symmetrised hulls reuse port UVs for starboard; the shared island must not mix the two."""
+    starboard = [((.1, -.5, 0), (.13, .11)), ((.4, -.5, 0), (.87, .17)), ((.4, .5, 0), (.81, .93)),
+                 ((.1, .5, 0), (.19, .83))]
+    port = [((-x, y, z), uv) for (x, y, z), uv in reversed(starboard)]
+    red, blue = (200, 40, 40), (50, 70, 200)
+    top = np.zeros((256, 256, 3), int)
+    top[:, :128], top[:, 128:] = red, blue
+    albedo, stats = _paint_and_project(tmp_path, stock_blender, [starboard, port], {"top": top}, 128)
+    assert stats["views_projected"] == ["top"] and stats["uv_covered_frac"] > 0.95
+    reds, blues = (int((np.abs(albedo - np.array(colour)).max(axis=2) <= 3).sum()) for colour in (red, blue))
+    assert reds == 0 and blues > 5000
+
+
+@pytest.mark.skipif(_blender() is None, reason="Blender not available")
+def test_blender_high_angle_power_keeps_sloped_surfaces_covered(tmp_path, stock_blender):
+    """A panel with n.v = 0.4 is fully trusted, so blending sharpness must not send it to the fallback."""
+    drop = 0.3 * (1 - 0.4 ** 2) ** 0.5 / 0.4
+    slope = [((0, -.5, 0), (.1, .1)), ((.3, -.5, -drop), (.9, .1)), ((.3, .5, -drop), (.9, .9)), ((0, .5, 0), (.1, .9))]
+    red = (200, 40, 40)
+    albedo, stats = _paint_and_project(tmp_path, stock_blender, [slope], {"top": red}, 64, angle_power=24.0)
+    assert np.abs(albedo[10:54, 10:54] - np.array(red)).max() <= 3
+    assert stats["dominant_view_shares"]["top"] > 0.95      # rays may miss the open panel's very border
 
 
 @pytest.mark.skipif(_blender() is None, reason="Blender not available")
