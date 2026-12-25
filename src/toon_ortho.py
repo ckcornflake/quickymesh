@@ -532,7 +532,7 @@ def evaluate_gate(metrics: Mapping[str, Mapping], thresholds: Mapping[str, float
     for view, m in metrics.items():
         thr = limits[view]
         reg = float(m["registered_iou"])
-        raw = float(m.get("raw_iou", reg))
+        raw = float(m["raw_iou"])
         passed = reg >= thr
         report.verdicts[view] = ViewVerdict(view, raw, reg, thr, passed,
                                             f"registered IoU {reg:.3f} {'>=' if passed else '<'} {thr:.2f}")
@@ -740,14 +740,11 @@ def build_view_prompt(view: str, description: str = "", style_notes: str = "", h
     return "\n".join(head + _common_tail(description, style_notes, has_style_reference))
 
 
-def build_retry_prompt(view: str, verdict: ViewVerdict | None = None, description: str = "",
+def build_retry_prompt(view: str, verdict: ViewVerdict, description: str = "",
                        style_notes: str = "", has_style_reference: bool = False) -> str:
     """Single-view prompt for a retry after the IoU gate rejected the view."""
     base = build_view_prompt(view, description, style_notes, has_style_reference)
-    if verdict is None:
-        why = "The previous attempt drifted away from the guide silhouette."
-    else:
-        why = (f"The previous attempt drifted away from the guide silhouette "
-               f"(silhouette overlap {verdict.registered_iou:.2f}, needed {verdict.threshold:.2f}).")
+    why = (f"The previous attempt drifted away from the guide silhouette "
+           f"(silhouette overlap {verdict.registered_iou:.2f}, needed {verdict.threshold:.2f}).")
     return (f"{why} Stay strictly on the outline of the guide (the first image) this time: copy its outline exactly "
             f"and only paint inside it.\n{base}")

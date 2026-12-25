@@ -34,6 +34,7 @@ import toon_ortho_common as common  # noqa: E402
 import toon_ortho as to  # noqa: E402
 
 OCCLUSION_TOL = 0.014
+UV_BLEED_PX = 1.0  # texels this close to a UV triangle are painted too, unless another one is closer
 INK_RGB = np.array([0.02, 0.03, 0.05], dtype=np.float32)
 DIAG_COLORS = {
     "top": (0.20, 0.55, 0.95), "side": (0.20, 0.80, 0.38), "rear": (0.96, 0.58, 0.14),
@@ -66,11 +67,11 @@ def rasterize_uv_maps(me, tex_px):
 
     pos_map = np.zeros((tex_px, tex_px, 3), dtype=np.float32)
     nrm_map = np.zeros((tex_px, tex_px, 3), dtype=np.float32)
-    valid = np.zeros((tex_px, tex_px), dtype=bool)
+    nearest = np.full((tex_px, tex_px), np.inf)
 
     for tri in me.loop_triangles:
         loops = tri.loops
-        uvs = np.array([[uv[l].uv[0], uv[l].uv[1]] for l in loops], dtype=np.float32)
+        uvs = np.array([[uv[l].uv[0], uv[l].uv[1]] for l in loops], dtype=np.float64)
         px = uvs[:, 0] * (tex_px - 1)
         py = (1.0 - uvs[:, 1]) * (tex_px - 1)
         x0 = max(0, int(math.floor(px.min())) - 1)
@@ -86,22 +87,19 @@ def rasterize_uv_maps(me, tex_px):
         w0 = ((py[1] - py[2]) * (gx - px[2]) + (px[2] - px[1]) * (gy - py[2])) / det
         w1 = ((py[2] - py[0]) * (gx - px[2]) + (px[0] - px[2]) * (gy - py[2])) / det
         w2 = 1.0 - w0 - w1
-        inside = (w0 >= -0.015) & (w1 >= -0.015) & (w2 >= -0.015)
-        if not inside.any():
-            continue
-        a = np.clip(w0[inside], 0, 1)
-        b = np.clip(w1[inside], 0, 1)
-        c = np.clip(w2[inside], 0, 1)
-        s = np.maximum(a + b + c, 1e-6)
-        a, b, c = a / s, b / s, c / s
-        iy, ix = np.where(inside)
+        w = np.maximum(np.stack([w0, w1, w2], axis=-1), 0.0)
+        w /= w.sum(axis=-1, keepdims=True)
+        off_px = np.hypot(w @ px - gx, w @ py - gy)
+        take = (off_px <= UV_BLEED_PX) & (off_px < nearest[y0:y1 + 1, x0:x1 + 1])
+        iy, ix = np.where(take)
+        a, b, c = w[iy, ix].T
         iy = iy + y0
         ix = ix + x0
         vi = tri.vertices
         pos_map[iy, ix] = a[:, None] * pos[vi[0]] + b[:, None] * pos[vi[1]] + c[:, None] * pos[vi[2]]
         nrm_map[iy, ix] = tri.normal
-        valid[iy, ix] = True
-    return pos_map, nrm_map, valid
+        nearest[iy, ix] = off_px[take]
+    return pos_map, nrm_map, np.isfinite(nearest)
 
 
 def main():

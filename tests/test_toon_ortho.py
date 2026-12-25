@@ -259,11 +259,11 @@ def test_registration_cannot_stretch_a_wrong_shape_onto_the_reference():
 @pytest.mark.parametrize("bad", [{"reer": 0.95}, {"rear": 90}, {"rear": -0.1}, {"rear": float("nan")}])
 def test_gate_rejects_unknown_views_and_out_of_range_thresholds(bad):
     with pytest.raises(ValueError, match="threshold"):
-        to.evaluate_gate({"rear": {"registered_iou": 0.9}}, bad)
+        to.evaluate_gate({"rear": {"raw_iou": 0.9, "registered_iou": 0.9}}, bad)
 
 
 def test_gate_lists_views_that_were_not_supplied():
-    rep = to.evaluate_gate({"top": {"registered_iou": 0.99}}, expected_views=("top", "bottom")).to_dict()
+    rep = to.evaluate_gate({"top": {"raw_iou": 0.99, "registered_iou": 0.99}}, expected_views=("top", "bottom")).to_dict()
     assert rep["views_missing"] == ["bottom"] and rep["failed_views"] == []
 
 
@@ -481,7 +481,8 @@ _MUST = ["silhouette", "#FFFFFF", "drop shadow", "engine width", "spoiler stripe
     to.build_sheet_prompt(),
     to.build_sheet_prompt("a wedge fighter", "teal trim", True),
     *[to.build_view_prompt(v) for v in to.ALL_VIEWS],
-    *[to.build_retry_prompt(v) for v in to.GRID_VIEWS],
+    *[to.build_retry_prompt(v, verdict) for v, verdict in to.evaluate_gate(
+        {v: {"raw_iou": 0.5, "registered_iou": 0.7} for v in to.ALL_VIEWS}).verdicts.items()],
 ])
 def test_every_prompt_carries_the_silhouette_lock(prompt):
     low = prompt.lower()
@@ -996,6 +997,30 @@ def test_blender_round_trip_paints_every_face_from_its_own_view(tmp_path, stock_
     Image.new("L", (8, 8), 255).save(tmp_path / "crease.png")
     expected["bottom"] = (5, 8, 13)
     project_and_check(crease_mask=tmp_path / "crease.png")
+
+
+@pytest.mark.skipif(_blender() is None, reason="Blender not available")
+def test_blender_large_uv_triangles_do_not_paint_over_their_neighbours(tmp_path, stock_blender):
+    """A triangle facing up and one facing starboard share the diagonal of a big UV square."""
+    guides, tiles, out = (tmp_path / n for n in ("guides", "tiles", "out"))
+    corners = [((-.4, -.5, 0), (.1, .9)), ((.4, -.5, 0), (.1, .1)), ((.4, .5, 0), (.9, .9)), ((.4, -.5, -.6), (.9, .1))]
+    obj = tmp_path / "fold.obj"
+    obj.write_text("\n".join([f"v {x} {z} {-y}" for (x, y, z), _ in corners] + [f"vt {u} {v}" for _, (u, v) in corners]
+                             + ["f 1/1 2/2 3/3", "f 4/4 3/3 2/2"]) + "\n")
+    wf.export_guides(obj, guides, res=256, blender_path=stock_blender)
+    paint = {"top": (200, 40, 40), "side": (40, 160, 60)}
+    tiles.mkdir()
+    for view, colour in paint.items():
+        mask = ti.load_mask(guides / f"{view}_mask.png")
+        Image.fromarray(np.where(mask[:, :, None], colour, 255).astype(np.uint8)).save(tiles / f"{view}_repainted.png")
+    wf.project_repainted(obj, guides, out, repainted_dir=tiles, tex_px=512, blender_path=stock_blender)
+
+    albedo = np.asarray(Image.open(out / "toon_albedo.png")).astype(int)
+    row, col = np.mgrid[0:512, 0:512]
+    square = (np.minimum(row, col) > 56) & (np.maximum(row, col) < 455)
+    past_diagonal = (row + col - 511) / 2 ** 0.5
+    for colour, side in ((paint["top"], past_diagonal < -1.5), (paint["side"], past_diagonal > 1.5)):
+        assert np.abs(albedo[square & side] - np.array(colour)).max() <= 3
 
 
 @pytest.mark.skipif(_blender() is None, reason="Blender not available")
