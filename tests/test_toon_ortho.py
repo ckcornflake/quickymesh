@@ -17,6 +17,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from src import toon_ortho as to
+from src import toon_ortho_images as ti
 from src import toon_ortho_workflow as wf
 
 _REPO = Path(__file__).parent.parent
@@ -42,6 +43,11 @@ def ship_image(res=256, dx=0.0, dy=0.0, s=1.0, arch=True, fringe=False):
     if fringe:
         d.ellipse([cx - 51 * q, cy - 106 * q, cx + 51 * q, cy + 106 * q], outline=(250, 250, 250), width=2)
     return im
+
+
+def ship_mask(res=256, arch=True):
+    """Silhouette of the undrifted `ship_image`, from its known colours (only white is background)."""
+    return np.asarray(ship_image(res, arch=arch)).min(axis=2) < 255
 
 
 @pytest.fixture(autouse=True)
@@ -102,28 +108,43 @@ def _tiles(n=64):
     return {v: Image.fromarray(rng.integers(0, 255, (n, n, 3), dtype=np.uint8)) for v in to.GRID_VIEWS}
 
 
-def test_grid_round_trip_is_exact_without_divider():
+def test_grid_round_trip_is_exact_away_from_the_seams():
     tiles = _tiles()
-    sheet = to.assemble_grid(tiles, divider_px=0)
+    sheet = ti.assemble_grid(tiles, divider_px=0)
     assert sheet.size == (128, 128)
-    back = to.slice_grid(sheet)
+    back = ti.slice_grid(sheet)
     for v in to.GRID_VIEWS:
-        assert np.array_equal(np.asarray(back[v]), np.asarray(tiles[v]))
+        assert np.array_equal(np.asarray(back[v])[4:-4, 4:-4], np.asarray(tiles[v])[4:-4, 4:-4])
+
+
+@pytest.mark.parametrize("divider_px", [2, 8])
+def test_sheet_divider_does_not_disturb_a_slim_drifted_view(divider_px):
+    res = 512
+
+    def slim(dx=0, dy=0):
+        im = Image.new("RGB", (res, res), (255, 255, 255))
+        ImageDraw.Draw(im).rectangle([60 + dx, 240 + dy, 420 + dx, 280 + dy], fill=HULL)
+        return im
+
+    mask = np.asarray(slim()).min(axis=2) < 255
+    sheet = ti.assemble_grid({v: slim(30, 45) for v in to.GRID_VIEWS}, divider_px=divider_px)
+    for v, tile in ti.slice_grid(sheet, res).items():
+        assert to.process_view(v, tile, mask).metrics["registered_iou"] > 0.97, v
 
 
 def test_grid_cells_are_deterministic():
-    assert to.cell_box("top", 1024) == (0, 0, 1024, 1024)
-    assert to.cell_box("side", 1024) == (1024, 0, 2048, 1024)
-    assert to.cell_box("rear", 1024) == (0, 1024, 1024, 2048)
-    assert to.cell_box("front", 1024) == (1024, 1024, 2048, 2048)
+    assert ti.cell_box("top", 1024) == (0, 0, 1024, 1024)
+    assert ti.cell_box("side", 1024) == (1024, 0, 2048, 1024)
+    assert ti.cell_box("rear", 1024) == (0, 1024, 1024, 2048)
+    assert ti.cell_box("front", 1024) == (1024, 1024, 2048, 2048)
     with pytest.raises(ValueError):
-        to.cell_box("bottom", 1024)
+        ti.cell_box("bottom", 1024)
 
 
 def test_grid_divider_only_touches_the_seams():
     tiles = _tiles()
-    sheet = np.asarray(to.assemble_grid(tiles, divider_px=2))
-    ref = np.asarray(to.assemble_grid(tiles, divider_px=0))
+    sheet = np.asarray(ti.assemble_grid(tiles, divider_px=2))
+    ref = np.asarray(ti.assemble_grid(tiles, divider_px=0))
     diff = np.any(sheet != ref, axis=2)
     assert diff.any()
     ys, xs = np.where(diff)
@@ -131,41 +152,41 @@ def test_grid_divider_only_touches_the_seams():
 
 
 def test_slice_resizes_a_repainted_sheet_of_another_size():
-    sheet = to.assemble_grid(_tiles(), divider_px=0).resize((300, 300))
-    tiles = to.slice_grid(sheet, tile_px=100)
+    sheet = ti.assemble_grid(_tiles(), divider_px=0).resize((300, 300))
+    tiles = ti.slice_grid(sheet, tile_px=100)
     assert {v: t.size for v, t in tiles.items()} == {v: (100, 100) for v in to.GRID_VIEWS}
 
 
 def test_grid_rejects_missing_mismatched_and_non_square_tiles():
     tiles = _tiles()
     with pytest.raises(ValueError, match="missing"):
-        to.assemble_grid({k: v for k, v in tiles.items() if k != "rear"})
+        ti.assemble_grid({k: v for k, v in tiles.items() if k != "rear"})
     bad = dict(tiles, front=tiles["front"].resize((32, 32)))
     with pytest.raises(ValueError, match="same size"):
-        to.assemble_grid(bad)
+        ti.assemble_grid(bad)
     with pytest.raises(ValueError, match="square"):
-        to.assemble_grid({v: Image.new("RGB", (8, 4)) for v in to.GRID_VIEWS})
+        ti.assemble_grid({v: Image.new("RGB", (8, 4)) for v in to.GRID_VIEWS})
 
 
 def test_bottom_tile_stays_out_of_the_sheet_but_loads_from_a_file(tmp_path):
     tiles = _tiles()
-    sheet = to.assemble_grid(dict(tiles, bottom=tiles["top"]), divider_px=0)
+    sheet = ti.assemble_grid(dict(tiles, bottom=tiles["top"]), divider_px=0)
     assert sheet.size == (128, 128)
     sheet.save(tmp_path / "sheet.png")
     tiles["top"].save(tmp_path / "bottom_repainted.png")
-    got = to.collect_repainted_tiles(to.ALL_VIEWS, tmp_path / "sheet.png", tmp_path, tile_px=64)
+    got = ti.collect_repainted_tiles(to.ALL_VIEWS, tmp_path / "sheet.png", tmp_path, tile_px=64)
     assert set(got) == set(to.ALL_VIEWS)
     assert np.array_equal(np.asarray(got["bottom"]), np.asarray(tiles["top"]))
 
 
 def test_per_view_file_overrides_the_sheet(tmp_path):
     tiles = _tiles()
-    to.assemble_grid(tiles, divider_px=0).save(tmp_path / "sheet.png")
+    ti.assemble_grid(tiles, divider_px=0).save(tmp_path / "sheet.png")
     redo = Image.new("RGB", (64, 64), (1, 2, 3))
     redo.save(tmp_path / "rear_repainted.png")
-    got = to.collect_repainted_tiles(to.GRID_VIEWS, tmp_path / "sheet.png", tmp_path, 64)
+    got = ti.collect_repainted_tiles(to.GRID_VIEWS, tmp_path / "sheet.png", tmp_path, 64)
     assert np.array_equal(np.asarray(got["rear"]), np.asarray(redo))
-    assert np.array_equal(np.asarray(got["top"]), np.asarray(tiles["top"]))
+    assert np.array_equal(np.asarray(got["top"])[4:-4, 4:-4], np.asarray(tiles["top"])[4:-4, 4:-4])
 
 
 # ---------------------------------------------------------------------------
@@ -173,27 +194,29 @@ def test_per_view_file_overrides_the_sheet(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_interior_white_cutout_is_background_but_ivory_trim_is_hull():
-    im = ship_image(256)
-    mask = to.extract_foreground_mask(im)
+def test_white_cutout_is_background_where_the_mesh_has_a_hole():
+    mask = to.extract_foreground_mask(ship_image(256), ship_mask())
     assert not mask[128 + 40, 128]          # centre of the spoiler arch hole
     assert mask[128 - 45, 128]              # ivory trim inside the silhouette
     assert mask[128, 128 - 30]              # hull
     assert not mask[2, 2]                   # border background
 
 
-def test_tiny_white_glints_stay_foreground():
-    im = ship_image(256, arch=False)
-    ImageDraw.Draw(im).rectangle([100, 120, 101, 121], fill=(255, 255, 255))
-    assert to.extract_foreground_mask(im)[121, 101]
+@pytest.mark.parametrize("arch", [False, True])
+def test_white_panel_on_solid_hull_is_kept(arch):
+    im = ship_image(256, dx=6, dy=-4, arch=arch)
+    ImageDraw.Draw(im).rectangle([128 + 6 - 20, 128 - 4 - 15, 128 + 6 + 20, 128 - 4 + 15], fill=(255, 255, 255))
+    pv = to.process_view("top", im, ship_mask(arch=arch))
+    assert pv.metrics["registered_iou"] > 0.97
+    assert pv.rgb[128, 128].min() > 0.98
+    assert np.allclose(pv.rgb[128, 128 - 35], np.array(HULL) / 255.0, atol=0.03)
 
 
 def test_float_and_uint8_inputs_agree():
-    im = ship_image(128)
-    a = to.extract_foreground_mask(im)
-    b = to.extract_foreground_mask(np.asarray(im, dtype=np.float32) / 255.0)
-    c = to.extract_foreground_mask(np.asarray(im))
-    assert np.array_equal(a, b) and np.array_equal(a, c)
+    im, ref = ship_image(128), ship_mask(128)
+    a = to.extract_foreground_mask(im, ref)
+    b = to.extract_foreground_mask(np.asarray(im, dtype=np.float32) / 255.0, ref)
+    assert np.array_equal(a, b)
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +226,7 @@ def test_float_and_uint8_inputs_agree():
 
 @pytest.mark.parametrize("dx,dy,s", [(0, 0, 1.0), (14, -9, 1.0), (-10, 12, 1.06), (6, 4, 0.94)])
 def test_registration_recovers_synthetic_drift(dx, dy, s):
-    ref = to.extract_foreground_mask(ship_image(256))
+    ref = ship_mask()
     drifted = ship_image(256, dx=dx, dy=dy, s=s)
     pv = to.process_view("top", drifted, ref)
     m = pv.metrics
@@ -215,11 +238,32 @@ def test_registration_recovers_synthetic_drift(dx, dy, s):
 
 
 def test_registration_is_dropped_when_it_does_not_help():
-    ref = to.extract_foreground_mask(ship_image(256))
+    ref = ship_mask()
     rgb = np.asarray(ship_image(256), dtype=np.float32) / 255.0
-    _, _, m = to.register_to_mask(rgb, ref.copy(), ref)
+    _, _, m = to.register_to_mask(rgb, ref)
     assert m["raw_iou"] == m["registered_iou"] == 1.0
     assert (m["tx_px"], m["ty_px"], m["sx"], m["sy"]) == (0.0, 0.0, 1.0, 1.0)
+
+
+def test_registration_cannot_stretch_a_wrong_shape_onto_the_reference():
+    ref = np.zeros((256, 256), bool)
+    ref[103:153, 40:215] = True                                     # wide 175 x 50
+    wrong = Image.new("RGB", (256, 256), (255, 255, 255))
+    ImageDraw.Draw(wrong).rectangle([103, 28, 152, 227], fill=HULL)  # tall 50 x 200
+    m = to.process_view("rear", wrong, ref).metrics
+    assert 0.75 <= m["sx"] <= 1.35 and 0.75 <= m["sy"] <= 1.35
+    assert to.evaluate_gate({"rear": m}).failed_views == ["rear"]
+
+
+@pytest.mark.parametrize("bad", [{"reer": 0.95}, {"rear": 90}, {"rear": -0.1}, {"rear": float("nan")}])
+def test_gate_rejects_unknown_views_and_out_of_range_thresholds(bad):
+    with pytest.raises(ValueError, match="threshold"):
+        to.evaluate_gate({"rear": {"registered_iou": 0.9}}, bad)
+
+
+def test_gate_lists_views_that_were_not_supplied():
+    rep = to.evaluate_gate({"top": {"registered_iou": 0.99}}, expected_views=("top", "bottom")).to_dict()
+    assert rep["views_missing"] == ["bottom"] and rep["failed_views"] == []
 
 
 def test_mask_iou_basics():
@@ -257,7 +301,7 @@ def test_gate_threshold_override_is_per_view():
 
 
 def test_a_badly_drifted_view_fails_and_a_clean_one_passes():
-    ref = to.extract_foreground_mask(ship_image(256))
+    ref = ship_mask()
     ok = to.process_view("side", ship_image(256, dx=5, dy=3), ref)
     wrong = Image.new("RGB", (256, 256), (255, 255, 255))
     ImageDraw.Draw(wrong).rectangle([20, 20, 120, 80], fill=HULL)   # unrelated silhouette
@@ -274,15 +318,14 @@ def test_a_badly_drifted_view_fails_and_a_clean_one_passes():
 
 
 def test_clip_leaves_no_white_bleed_and_no_overhang():
-    ref = to.extract_foreground_mask(ship_image(256))
+    ref = ship_mask()
     # repaint with a bright halo just inside the rim and stray junk outside the mask
     im = ship_image(256, fringe=True)
     d = ImageDraw.Draw(im)
     d.rectangle([2, 2, 40, 14], fill=(200, 30, 30))        # stray overhang in a corner
-    d.ellipse([128 - 60, 128 - 112, 128 + 60, 128 + 112], outline=(10, 200, 10), width=3)  # halo ring outside
+    d.arc([128 - 60, 128 - 112, 128 + 60, 128 + 112], 20, 340, fill=(10, 200, 10), width=3)  # halo stroke outside
     rgb = np.asarray(im, dtype=np.float32) / 255.0
-    gen = to.extract_foreground_mask(rgb)
-    reg_rgb, reg_mask, _ = to.register_to_mask(rgb, gen, ref)
+    reg_rgb, reg_mask, _ = to.register_to_mask(rgb, ref)
     clean, valid = to.clip_to_silhouette(reg_rgb, reg_mask, ref, edge_dilate_px=4)
 
     assert valid[ref].all()                       # whole Blender silhouette is sampleable
@@ -294,7 +337,7 @@ def test_clip_leaves_no_white_bleed_and_no_overhang():
 
 
 def test_clip_of_an_empty_repaint_is_white():
-    ref = to.extract_foreground_mask(ship_image(64))
+    ref = ship_mask(64)
     clean, valid = to.clip_to_silhouette(np.ones((64, 64, 3), np.float32), np.zeros((64, 64), bool), ref)
     assert np.all(clean == 1.0) and valid[ref].all()
 
@@ -325,30 +368,64 @@ def test_box_blur_matches_a_direct_mean():
 
 
 # ---------------------------------------------------------------------------
-# relief + emissive
+# relief
 # ---------------------------------------------------------------------------
 
 
-def test_relief_marks_recesses_dark_and_leaves_background_alone():
-    depth = np.full((64, 64), 0.8, np.float32)
-    depth[28:36, 28:36] = 0.3                      # recessed pocket
-    mask = np.zeros((64, 64), bool)
-    mask[8:56, 8:56] = True
-    relief = to.relief_from_depth(depth, mask, radius=5)
-    assert relief[32, 32] < -0.3
-    assert np.all(relief[~mask] == 0)
-    guide = np.full((64, 64, 3), 0.6, np.float32)
-    guide[~mask] = 1.0
-    shaded = to.apply_relief_shading(guide, relief, mask, 0.35)
-    assert shaded[32, 32].max() < 0.6
+def _shade(depth, facing, mask):
+    guide = np.where(mask[:, :, None], 0.6, 1.0).astype(np.float32) * np.ones(3, np.float32)
+    return to.apply_relief_shading(guide, to.guide_relief(depth, facing, mask), mask)[:, :, 0]
+
+
+def _square_hull(res):
+    mask = np.zeros((res, res), bool)
+    mask[res // 10:-(res // 10), res // 10:-(res // 10)] = True
+    return mask
+
+
+@pytest.mark.parametrize("res", [256, 1024])
+@pytest.mark.parametrize("width", [0.05, 0.16, 0.5])
+def test_whole_floor_of_a_recess_is_shaded_at_any_width_and_resolution(res, width):
+    mask = _square_hull(res)
+    depth = np.where(mask, 0.8, 0.0).astype(np.float32)
+    c, h = res // 2, int(res * width / 2)
+    depth[c - h:c + h, c - h:c + h] = 0.75              # 5% of the hull's depth range
+    shaded = _shade(depth, np.ones_like(depth), mask)
+    hull = shaded[int(res * 0.15), int(res * 0.15)]
+    floor = shaded[c - h + 1:c + h - 1, c - h + 1:c + h - 1]
+    assert floor.max() < 0.85 * hull
     assert np.all(shaded[~mask] == 1.0)
-    img = to.relief_image(relief)
-    assert img.mode == "L" and img.getpixel((2, 2)) == 128 and img.getpixel((32, 32)) < 128
 
 
-def test_flat_depth_gives_zero_relief():
-    mask = np.ones((16, 16), bool)
-    assert not to.relief_from_depth(np.full((16, 16), 0.5, np.float32), mask).any()
+def test_recess_stays_shaded_beside_a_much_deeper_wing():
+    mask = _square_hull(256)
+    depth = np.where(mask, 0.3, 0.0).astype(np.float32)
+    depth[26:230, 90:166] = 1.0                         # stern block between two far-away wings
+    depth[108:148, 110:146] = 0.95                      # engine opening in it
+    shaded = _shade(depth, np.ones_like(depth), mask)
+    assert shaded[128, 128] < 0.85 * shaded[60, 128]
+
+
+def test_uniform_slope_is_darker_than_hull_facing_the_camera():
+    res = 256
+    mask = _square_hull(res)
+    depth = np.where(mask, 0.8, 0.0).astype(np.float32)
+    facing = np.ones((res, res), np.float32)
+    ramp = slice(100, 156)
+    depth[ramp, 60:196] = np.linspace(0.8, 0.5, 56, dtype=np.float32)[:, None]
+    depth[156:res - res // 10, 60:196] = 0.5
+    facing[ramp, 60:196] = np.cos(np.radians(40))
+    shaded = _shade(depth, facing, mask)
+    assert shaded[128, 128] < 0.9 * shaded[40, 40]
+
+
+def test_flat_hull_facing_the_camera_has_no_relief():
+    mask = np.ones((64, 64), bool)
+    mask[:8] = mask[-8:] = False
+    depth = np.where(mask, 0.5, 0.0).astype(np.float32)
+    relief = to.guide_relief(depth, np.ones((64, 64), np.float32), mask)
+    assert np.allclose(relief, 0.0, atol=1e-3)
+    assert ti.relief_image(relief).getpixel((32, 32)) == 128
 
 
 def test_inner_outline_does_not_change_the_silhouette():
@@ -359,14 +436,6 @@ def test_inner_outline_does_not_change_the_silhouette():
     out = to.draw_inner_outline(rgb, mask, 2)
     assert np.array_equal(out.min(axis=2) < 0.99, mask)
     assert out[8, 8].max() < 0.1 and np.allclose(out[16, 16], 0.6)
-
-
-def test_cyan_emissive_keeps_glow_and_drops_hull():
-    img = np.zeros((2, 1, 3), np.float32)
-    img[0, 0] = (0.1, 0.9, 0.95)    # cyan glow
-    img[1, 0] = (0.3, 0.4, 0.5)     # slate hull
-    out = to.cyan_emissive(img)
-    assert out[0, 0].max() > 0.5 and out[1, 0].max() == 0
 
 
 # ---------------------------------------------------------------------------
@@ -387,11 +456,6 @@ def test_every_prompt_carries_the_silhouette_lock(prompt):
     for token in _MUST:
         assert token.lower() in low, token
     assert "inside" in low
-
-
-def test_prompts_are_deterministic():
-    assert to.build_sheet_prompt("x", "y", True) == to.build_sheet_prompt("x", "y", True)
-    assert to.build_view_prompt("rear", "x") == to.build_view_prompt("rear", "x")
 
 
 def test_style_reference_is_palette_and_line_weight_only():
@@ -444,14 +508,14 @@ def _write_guides(tmp_path, res=128, views=to.GRID_VIEWS):
     g = tmp_path / "guides"
     g.mkdir()
     ref = ship_image(res)
-    mask = to.extract_foreground_mask(ref)
+    mask = ship_mask(res)
     tiles = {}
     for v in views:
         Image.fromarray(mask.astype(np.uint8) * 255).save(g / f"{v}_mask.png")
         ref.save(g / f"{v}_guide.png")
         ref.save(g / f"{v}_guide_shaded.png")
         tiles[v] = ref
-    to.assemble_grid({v: tiles[v] for v in to.GRID_VIEWS}).save(g / "coupled_2x2_guide.png")
+    ti.assemble_grid({v: tiles[v] for v in to.GRID_VIEWS}).save(g / "coupled_2x2_guide.png")
     (g / "ortho_rig.json").write_text(json.dumps({"res": res, "views": {v: {} for v in views}}))
     return g
 
@@ -464,22 +528,18 @@ class FakeWorker:
         self.calls = []
         self.res = res
 
-    def modify_image(self, image_bytes, instruction):
-        self.calls.append((1, instruction))
-        return self._answer(image_bytes, instruction)
-
     def modify_images(self, images, instruction):
-        self.calls.append((len(images), instruction))
+        self.calls.append((images, instruction))
         return self._answer(images[0], instruction)
 
     def _answer(self, image_bytes, instruction):
         im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         if im.width == 2 * self.res:                       # the coupled sheet
-            tiles = to.slice_grid(im, self.res)
+            tiles = ti.slice_grid(im, self.res)
             for v in self.bad:
                 tiles[v] = Image.new("RGB", (self.res, self.res), (255, 255, 255))
                 ImageDraw.Draw(tiles[v]).rectangle([10, 10, 60, 40], fill=HULL)
-            return _png(to.assemble_grid(tiles))
+            return _png(ti.assemble_grid(tiles))
         return _png(im)
 
 
@@ -504,6 +564,61 @@ def test_repaint_gemini_retries_only_the_drifted_view_with_a_retry_prompt(tmp_pa
     assert rep["attempts"]["rear"] == 2 and rep["attempts"]["top"] == 1
     assert len(w.calls) == 2
     assert "drifted" in w.calls[1][1] and "REAR" in w.calls[1][1]
+    # the retry sees the view's guide first and the repainted sheet second
+    assert w.calls[1][0] == [(g / "rear_guide_shaded.png").read_bytes(),
+                             (tmp_path / "rep" / "coupled_2x2_repainted.png").read_bytes()]
+
+
+class Scripted(FakeWorker):
+    """Answers single-view calls from a list of images; an exception in the list is raised."""
+
+    def __init__(self, answers, bad=()):
+        super().__init__(bad)
+        self.answers = list(answers)
+
+    def _answer(self, image_bytes, instruction):
+        if Image.open(io.BytesIO(image_bytes)).width == 2 * self.res:
+            return super()._answer(image_bytes, instruction)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return _png(answer)
+
+
+def _box(x0, y0, x1, y1):
+    im = Image.new("RGB", (128, 128), (255, 255, 255))
+    ImageDraw.Draw(im).rectangle([x0, y0, x1, y1], fill=HULL)
+    return im
+
+
+def test_repaint_gemini_keeps_the_best_attempt(tmp_path):
+    g = _write_guides(tmp_path)
+    better, worse = _box(42, 14, 86, 114), _box(2, 60, 126, 64)
+    rep = wf.repaint_gemini(g, tmp_path / "rep", Scripted([better, worse], bad=["rear"]), thresholds={"rear": 0.99})
+    assert rep["failed_views"] == ["rear"] and rep["attempts"]["rear"] == 3
+    assert np.array_equal(np.asarray(Image.open(tmp_path / "rep" / "rear_repainted.png")), np.asarray(better))
+
+
+def test_repaint_gemini_api_error_keeps_paid_tiles_and_drops_stale_ones(tmp_path):
+    g = _write_guides(tmp_path, views=to.ALL_VIEWS)
+    out = tmp_path / "rep"
+    out.mkdir()
+    for v in ("top", "bottom"):
+        _box(0, 0, 5, 5).save(out / f"{v}_repainted.png")
+    with pytest.raises(RuntimeError, match="quota"):
+        wf.repaint_gemini(g, out, Scripted([RuntimeError("quota")]))
+    assert not (out / "bottom_repainted.png").exists()
+    assert np.array_equal(np.asarray(Image.open(out / "top_repainted.png"))[4:-4, 4:-4],
+                          np.asarray(ship_image(128))[4:-4, 4:-4])
+    saved = json.loads((out / "repaint_report.json").read_text())
+    assert saved["views_missing"] == ["bottom"] and set(saved["views"]) == set(to.GRID_VIEWS)
+
+
+def test_repaint_gemini_rejects_bad_thresholds_before_paying(tmp_path):
+    w = FakeWorker()
+    with pytest.raises(ValueError):
+        wf.repaint_gemini(_write_guides(tmp_path), tmp_path / "rep", w, thresholds={"reer": 0.9})
+    assert w.calls == []
 
 
 def test_repaint_gemini_reports_views_that_never_converge(tmp_path):
@@ -532,21 +647,11 @@ def test_repaint_gemini_repaints_bottom_separately_and_passes_style_reference(tm
     w = FakeWorker()
     rep = wf.repaint_gemini(g, tmp_path / "rep", w, style_reference=style)
     assert rep["passed"] and (tmp_path / "rep" / "bottom_repainted.png").exists()
-    assert [n for n, _ in w.calls] == [2, 2]                  # sheet + bottom, each with the style image
+    style_png = _png(Image.open(style))
+    assert w.calls[0][0] == [(g / "coupled_2x2_guide.png").read_bytes(), style_png]
+    assert w.calls[1][0] == [(g / "bottom_guide_shaded.png").read_bytes(),
+                             (tmp_path / "rep" / "coupled_2x2_repainted.png").read_bytes(), style_png]
     assert "STYLE REFERENCE ONLY" in w.calls[0][1]
-
-
-def test_style_reference_needs_a_multi_image_worker(tmp_path):
-    g = _write_guides(tmp_path)
-    style = tmp_path / "style.png"
-    Image.new("RGB", (8, 8)).save(style)
-
-    class Single:
-        def modify_image(self, b, i):
-            return b
-
-    with pytest.raises(RuntimeError, match="style reference"):
-        wf.repaint_gemini(g, tmp_path / "rep", Single(), style_reference=style)
 
 
 def test_write_prompts_writes_a_file_per_view(tmp_path):
@@ -558,7 +663,7 @@ def test_write_prompts_writes_a_file_per_view(tmp_path):
 
 def test_project_needs_something_to_project(tmp_path):
     with pytest.raises(ValueError):
-        wf.project(tmp_path / "m.fbx", tmp_path, tmp_path / "out")
+        wf.project_repainted(tmp_path / "m.fbx", tmp_path, tmp_path / "out")
 
 
 def test_run_blender_reports_failures(tmp_path, monkeypatch):
@@ -585,14 +690,20 @@ def test_export_guides_writes_prompts_after_blender(tmp_path, monkeypatch):
     def fake_blender(script, args, blender_path=None, timeout=None):
         seen["script"], seen["args"] = Path(script).name, args
         out = Path(args[args.index("--out") + 1])
-        (out / "ortho_rig.json").write_text(json.dumps({"res": 64, "views": {"top": {}, "side": {}, "bottom": {}}}))
+        (out / "ortho_rig.json").write_text(json.dumps({"res": 64, "views": {v: {} for v in to.ALL_VIEWS}}))
+        mask = ship_mask(64)
+        for v in to.ALL_VIEWS:
+            np.savez(out / f"{v}.npz", rgb=np.asarray(ship_image(64), np.float32) / 255.0, mask=mask,
+                     depth=mask.astype(np.float32), facing=mask.astype(np.float32))
         return "TOON_ORTHO_GUIDES_DONE"
 
     monkeypatch.setattr(wf, "run_blender", fake_blender)
     rig = wf.export_guides(mesh, tmp_path / "g", include_bottom=True, res=64, description="d")
     assert seen["script"] == "toon_ortho_guides.py" and "--include-bottom" in seen["args"]
     assert (tmp_path / "g" / "repaint_prompt_bottom.txt").exists()
-    assert set(rig["views"]) == {"top", "side", "bottom"}
+    assert set(rig["views"]) == set(to.ALL_VIEWS)
+    assert np.array_equal(ti.load_mask(tmp_path / "g" / "rear_mask.png"), ship_mask(64))
+    assert Image.open(tmp_path / "g" / "coupled_2x2_guide.png").size == (128, 128)
 
 
 def test_blender_exit_zero_without_marker_is_an_error(tmp_path, monkeypatch):
@@ -614,17 +725,17 @@ def test_cli_parser_export_guides_defaults():
     assert a.yaw_deg == 0.0
 
 
-def test_cli_parser_project_and_alias():
-    for name in ("project", "project-repainted"):
-        a = cli.build_parser().parse_args([name, "m.fbx", "g", "o", "--repainted-sheet", "s.png",
-                                           "--thresholds", '{"rear": 0.9}', "--emissive"])
-        assert a.repainted_sheet == Path("s.png") and a.thresholds == {"rear": 0.9}
-        assert a.angle_power == 6.0 and a.tex_px == 1024 and a.emissive
+def test_cli_parser_project_repainted():
+    a = cli.build_parser().parse_args(["project-repainted", "m.fbx", "g", "o", "--repainted-sheet", "s.png",
+                                       "--thresholds", '{"rear": 0.9}', "--crease-mask", "c.png"])
+    assert a.repainted_sheet == Path("s.png") and a.thresholds == {"rear": 0.9} and a.crease_mask == Path("c.png")
+    assert a.angle_power == 6.0 and a.tex_px == 1024
 
 
 def test_cli_rejects_bad_thresholds_and_unknown_commands():
-    with pytest.raises(SystemExit):
-        cli.build_parser().parse_args(["project", "m", "g", "o", "--thresholds", "not json"])
+    for bad in ("not json", "[1]", '{"reer": 0.95}', '{"rear": 90}', '{"rear": null}', '{"rear": NaN}'):
+        with pytest.raises(SystemExit):
+            cli.build_parser().parse_args(["project-repainted", "m", "g", "o", "--thresholds", bad])
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["bogus"])
     with pytest.raises(SystemExit):
@@ -632,16 +743,8 @@ def test_cli_rejects_bad_thresholds_and_unknown_commands():
 
 
 def test_cli_project_without_repainted_input_is_a_usage_error(capsys):
-    assert cli.main(["project", "m.fbx", "g", "o"]) == 2
+    assert cli.main(["project-repainted", "m.fbx", "g", "o"]) == 2
     assert "--repainted" in capsys.readouterr().err
-
-
-def test_cli_prompt_needs_no_key_or_blender(capsys):
-    assert cli.main(["prompt", "--view", "rear", "--description", "a wedge"]) == 0
-    out = capsys.readouterr().out
-    assert "REAR" in out and "a wedge" in out
-    assert cli.main(["prompt"]) == 0
-    assert "2x2" in capsys.readouterr().out
 
 
 def test_cli_repaint_gemini_without_a_key_explains_the_free_workflow(capsys, monkeypatch, tmp_path):
@@ -651,15 +754,23 @@ def test_cli_repaint_gemini_without_a_key_explains_the_free_workflow(capsys, mon
     assert "GEMINI_API_KEY" in err and "project" in err
 
 
-def test_cli_export_guides_and_project_run_without_any_key(monkeypatch, tmp_path, capsys):
-    calls = []
-    monkeypatch.setattr(wf, "export_guides", lambda *a, **k: calls.append("export") or {"views": {"top": {}}})
-    monkeypatch.setattr(wf, "project", lambda *a, **k: calls.append("project") or {
-        "gate": {"failed_views": ["rear"]}, "views_projected": ["top"], "uv_covered_frac": 0.9})
-    assert cli.main(["export-guides", "m.fbx", str(tmp_path)]) == 0
-    assert cli.main(["project", "m.fbx", str(tmp_path), str(tmp_path / "o"), "--repainted-dir", str(tmp_path)]) == 0
-    assert calls == ["export", "project"]
-    assert "rear" in capsys.readouterr().out
+@pytest.mark.parametrize("failed,code", [([], 0), (["rear"], 2)])
+def test_cli_project_exit_code_and_missing_views(monkeypatch, tmp_path, capsys, failed, code):
+    monkeypatch.setattr(wf, "project_repainted", lambda *a, **k: {
+        "gate": {"failed_views": failed, "views_missing": ["bottom"]}, "views_projected": ["top"],
+        "uv_covered_frac": 0.9})
+    assert cli.main(["project-repainted", "m.fbx", str(tmp_path), str(tmp_path / "o"),
+                     "--repainted-dir", str(tmp_path)]) == code
+    out = capsys.readouterr()
+    assert "bottom" in out.out and all(v in out.err for v in failed)
+
+
+@pytest.mark.parametrize("failed,code", [([], 0), (["rear"], 2)])
+def test_cli_repaint_gemini_exit_code_follows_the_gate(monkeypatch, tmp_path, capsys, failed, code):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr(wf, "repaint_gemini", lambda *a, **k: {"passed": not failed, "failed_views": failed})
+    assert cli.main(["repaint-gemini", str(tmp_path), str(tmp_path / "o")]) == code
+    assert all(v in capsys.readouterr().err for v in failed)
 
 
 def test_cli_repaint_gemini_api_errors_are_reported_not_raised(monkeypatch, capsys, tmp_path):
@@ -695,7 +806,7 @@ def test_gemini_modify_images_sends_every_image_then_the_instruction():
 
 
 # ---------------------------------------------------------------------------
-# Blender smoke (optional): synthetic cube hull through both scripts
+# Blender smoke (optional): box hull through both scripts
 # ---------------------------------------------------------------------------
 
 
@@ -708,27 +819,91 @@ def _blender():
     return p if p.exists() else (Path(shutil.which("blender")) if shutil.which("blender") else None)
 
 
+def _write_box_obj(path):
+    """
+    Box 0.4 x 1.0 x 0.3 (X, Y, Z), every face on its own UV island.
+
+    OBJ files are Y-up, so hull (x, y, z) is written as (x, z, -y).  Returns the
+    centre of each face's island as a fraction of the texture (column, row).
+    """
+    x, y, z = 0.2, 0.5, 0.15
+    faces = {   # counter-clockwise seen from outside
+        "top": [(-x, -y, z), (x, -y, z), (x, y, z), (-x, y, z)],
+        "bottom": [(-x, y, -z), (x, y, -z), (x, -y, -z), (-x, -y, -z)],
+        "starboard": [(x, -y, -z), (x, y, -z), (x, y, z), (x, -y, z)],
+        "port": [(-x, y, -z), (-x, -y, -z), (-x, -y, z), (-x, y, z)],
+        "front": [(x, y, -z), (-x, y, -z), (-x, y, z), (x, y, z)],
+        "rear": [(-x, -y, -z), (x, -y, -z), (x, -y, z), (-x, -y, z)],
+    }
+    corners = sorted({c for quad in faces.values() for c in quad})
+    lines = [f"v {a} {c} {-b}" for a, b, c in corners]
+    polys, centres = [], {}
+    for n, (name, quad) in enumerate(faces.items()):
+        u0, v0 = (n % 3) / 3 + 0.04, (n // 3) / 2 + 0.05
+        u1, v1 = u0 + 0.25, v0 + 0.4
+        lines += [f"vt {u} {v}" for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))]
+        polys.append("f " + " ".join(f"{corners.index(c) + 1}/{4 * n + k + 1}" for k, c in enumerate(quad)))
+        centres[name] = ((u0 + u1) / 2, 1 - (v0 + v1) / 2)
+    path.write_text("\n".join(lines + polys) + "\n")
+    return centres
+
+
+@pytest.fixture
+def stock_blender(tmp_path, monkeypatch):
+    """The configured Blender without the user's startup scripts, which may add packages such as Pillow."""
+    (tmp_path / "blender_user").mkdir()        # Blender ignores the variable if the folder does not exist
+    monkeypatch.setenv("BLENDER_USER_RESOURCES", str(tmp_path / "blender_user"))
+    probe = tmp_path / "probe.py"
+    probe.write_text("import importlib.util\nprint('PIL', importlib.util.find_spec('PIL'))\n")
+    assert "PIL None" in wf.run_blender(probe, [], _blender())
+    return _blender()
+
+
 @pytest.mark.skipif(_blender() is None, reason="Blender not available")
-def test_blender_round_trip_on_a_synthetic_hull(tmp_path):
-    obj = tmp_path / "hull.obj"
-    # a wedge-ish hull: box 0.4 x 1.0 x 0.3 with a UV unwrap covering the unit square
-    v = [(-.2, -.5, -.15), (.2, -.5, -.15), (.2, .5, -.15), (-.2, .5, -.15),
-         (-.2, -.5, .15), (.2, -.5, .15), (.2, .5, .15), (-.2, .5, .15)]
-    f = [(1, 2, 3, 4), (5, 8, 7, 6), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 8, 4), (4, 8, 5, 1)]
-    uv = [(0.05, 0.05), (0.45, 0.05), (0.45, 0.45), (0.05, 0.45),
-          (0.55, 0.05), (0.95, 0.05), (0.95, 0.45), (0.55, 0.45)]
-    lines = [f"v {a} {b} {c}" for a, b, c in v] + [f"vt {a} {b}" for a, b in uv]
-    for q in f:
-        lines.append("f " + " ".join(f"{i}/{((k) % 8) + 1}" for k, i in enumerate(q)))
-    obj.write_text("\n".join(lines) + "\n")
-    guides = tmp_path / "guides"
-    wf.export_guides(obj, guides, res=128, include_bottom=True, blender_path=_blender())
-    for name in ("coupled_2x2_guide.png", "ortho_rig.json", "rear_relief.png", "rear_guide_shaded.png", "front_mask.png"):
-        assert (guides / name).exists()
-    sheet = Image.open(guides / "coupled_2x2_guide.png")
-    assert sheet.size == (256, 256)
-    stats = wf.project(obj, guides, tmp_path / "out", repainted_sheet=guides / "coupled_2x2_guide.png",
-                       repainted_dir=guides, tex_px=64, blender_path=_blender())
-    assert (tmp_path / "out" / "toon_albedo.png").exists()
-    assert (tmp_path / "out" / "toon_coverage_diag.png").exists()
-    assert stats["views"]["top"]["registered_iou"] > 0.9
+def test_blender_round_trip_paints_every_face_from_its_own_view(tmp_path, stock_blender):
+    obj, guides, tiles, out = (tmp_path / n for n in ("hull.obj", "guides", "tiles", "out"))
+    centres = _write_box_obj(obj)
+    wf.export_guides(obj, guides, res=128, include_bottom=True, blender_path=stock_blender)
+
+    # silhouette sizes follow from the box and the documented margins (1.18 wide, 1.24 narrow)
+    for view, (w, h) in {"top": (0.4 / 1.18, 1 / 1.18), "side": (1 / 1.18, 0.3 / 1.18),
+                         "rear": (1 / 1.24, 0.75 / 1.24), "front": (1 / 1.24, 0.75 / 1.24)}.items():
+        ys, xs = np.where(ti.load_mask(guides / f"{view}_mask.png"))
+        assert abs(np.ptp(xs) + 1 - 128 * w) <= 2 and abs(np.ptp(ys) + 1 - 128 * h) <= 2, view
+        # a flat face square to the camera carries no relief
+        assert abs(Image.open(guides / f"{view}_relief.png").getpixel((64, 64)) - 128) <= 1, view
+
+    paint = {"top": (200, 40, 40), "side": (40, 160, 60), "rear": (220, 140, 30), "front": (50, 70, 200)}
+    tiles.mkdir()
+    for view, colour in paint.items():
+        mask = ti.load_mask(guides / f"{view}_mask.png")
+        Image.fromarray(np.where(mask[:, :, None], colour, 255).astype(np.uint8)).save(tiles / f"{view}_repainted.png")
+    fallback = (120, 20, 140)
+    Image.new("RGB", (8, 8), fallback).save(tmp_path / "fallback.png")
+    stats = wf.project_repainted(obj, guides, out, repainted_dir=tiles, fallback_albedo=tmp_path / "fallback.png",
+                                 tex_px=96, blender_path=stock_blender)
+
+    assert stats["gate"]["failed_views"] == [] and stats["gate"]["views_missing"] == ["bottom"]
+    assert (out / "toon_coverage_diag.png").exists()
+    albedo = np.asarray(Image.open(out / "toon_albedo.png")).astype(int)
+    expected = dict(top=paint["top"], starboard=paint["side"], port=paint["side"], rear=paint["rear"],
+                    front=paint["front"], bottom=fallback)
+    for face, colour in expected.items():
+        cx, cy = (int(c * 96) for c in centres[face])
+        island = albedo[cy - 14:cy + 15, cx - 9:cx + 10]      # reaches close to the face's corners
+        assert np.abs(island - np.array(colour)).max() <= 3, face
+
+
+@pytest.mark.skipif(_blender() is None, reason="Blender not available")
+def test_blender_projection_still_writes_stats_when_every_view_fails(tmp_path, stock_blender):
+    obj, guides, tiles, out = (tmp_path / n for n in ("hull.obj", "guides", "tiles", "out"))
+    _write_box_obj(obj)
+    wf.export_guides(obj, guides, res=64, blender_path=stock_blender)
+    tiles.mkdir()
+    _box(0, 0, 9, 9).save(tiles / "rear_repainted.png")
+    code = cli.main(["project-repainted", str(obj), str(guides), str(out), "--repainted-dir", str(tiles),
+                     "--tex-px", "32", "--blender", str(stock_blender)])
+    assert code == 2
+    stats = json.loads((out / "toon_ortho_stats.json").read_text())
+    assert stats["gate"]["failed_views"] == ["rear"] and stats["views_projected"] == []
+    assert stats["uv_covered_frac"] == 0.0

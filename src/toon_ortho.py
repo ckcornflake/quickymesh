@@ -1,5 +1,5 @@
 """
-Coupled orthographic toon re-texturing: the pure-Python (numpy + Pillow) half.
+Coupled orthographic toon re-texturing: the numpy-only core.
 
 A ship hull is rendered from 4 (optionally 5) exact orthographic views, the
 views are repainted in a crisp 2-D toon style by an image model (one coupled
@@ -9,15 +9,15 @@ onto the Blender silhouettes and projected onto the hull's UV atlas.
 This module holds everything that does not need Blender, so it can be unit
 tested and also imported by the Blender scripts (``blender_scripts/toon_ortho_*.py``
 add ``src/`` to ``sys.path`` and ``import toon_ortho``; hence no relative
-imports and no ``bpy``):
+imports, no ``bpy`` and no Pillow, which stock Blender does not ship; image
+files and the 2x2 sheet live in ``toon_ortho_images.py``):
 
   * the view rig (camera bases, ortho extents) and point projection helpers
-  * coupled 2x2 grid assembly / slicing (+ optional separate bottom tile)
-  * foreground extraction that keeps interior white cutouts as background
+  * foreground extraction that keeps the mesh's real cutouts as background
   * 2-D registration (tx, ty, sx, sy) of a repainted view onto a Blender mask
   * silhouette mask-clipping / edge inpainting (no white bleed at the rim)
   * the per-view IoU quality gate
-  * relief (depth) shading cues for the guides
+  * relief (depth + surface slope) shading cues for the guides
   * strict silhouette-lock prompt templates
 
 Conventions (Blender world, mesh normalised to a unit max dimension and
@@ -25,14 +25,12 @@ centred): nose +Y, dorsal +Z, starboard +X.
 """
 from __future__ import annotations
 
-import re
+import math
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Iterable, Mapping
 
 import numpy as np
-from PIL import Image, ImageDraw
 
 # ---------------------------------------------------------------------------
 # Views and the rig
@@ -154,113 +152,6 @@ def facing_weight(ndotv: np.ndarray, power: float = 6.0) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Coupled 2x2 grid
-# ---------------------------------------------------------------------------
-
-
-def _as_pil(img) -> Image.Image:
-    if isinstance(img, Image.Image):
-        return img.convert("RGB")
-    arr = np.asarray(img)
-    if arr.dtype != np.uint8:
-        arr = (np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
-    if arr.ndim == 2:
-        return Image.fromarray(arr, mode="L").convert("RGB")
-    return Image.fromarray(arr[:, :, :3], mode="RGB")
-
-
-def cell_box(view: str, tile_px: int) -> tuple[int, int, int, int]:
-    """(left, top, right, bottom) of a view's cell in a sheet of 2*tile_px."""
-    if view not in GRID_CELLS:
-        raise ValueError(f"view {view!r} is not part of the 2x2 sheet {GRID_VIEWS}")
-    col, row = GRID_CELLS[view]
-    return col * tile_px, row * tile_px, (col + 1) * tile_px, (row + 1) * tile_px
-
-
-def assemble_grid(
-    tiles: Mapping[str, object],
-    divider_px: int = 2,
-    divider_rgb: tuple[int, int, int] = (205, 205, 205),
-    background: tuple[int, int, int] = (255, 255, 255),
-) -> Image.Image:
-    """
-    Pack the `top`, `side`, `rear`, `front` tiles into one 2x2 sheet.
-
-    Cell coordinates are deterministic (`cell_box`).  A thin divider is drawn
-    across the seams (`divider_px` = 0 disables it, and then slicing returns the
-    tiles exactly).  Extra tiles such as `bottom` are not part of the sheet.
-    """
-    missing = [v for v in GRID_VIEWS if v not in tiles]
-    if missing:
-        raise ValueError(f"missing tiles for the 2x2 sheet: {missing}")
-    pil = {v: _as_pil(tiles[v]) for v in GRID_VIEWS}
-    sizes = {t.size for t in pil.values()}
-    if len(sizes) != 1:
-        raise ValueError(f"all tiles must be the same size, got {sorted(sizes)}")
-    w, h = sizes.pop()
-    if w != h:
-        raise ValueError(f"tiles must be square, got {w}x{h}")
-    sheet = Image.new("RGB", (2 * w, 2 * h), background)
-    for view in GRID_VIEWS:
-        sheet.paste(pil[view], cell_box(view, w)[:2])
-    if divider_px > 0:
-        draw = ImageDraw.Draw(sheet)
-        lo = w - divider_px // 2
-        draw.rectangle([lo, 0, lo + divider_px - 1, 2 * h - 1], fill=divider_rgb)
-        draw.rectangle([0, lo, 2 * w - 1, lo + divider_px - 1], fill=divider_rgb)
-    return sheet
-
-
-def slice_grid(sheet, tile_px: int | None = None) -> dict[str, Image.Image]:
-    """
-    Cut a (repainted) 2x2 sheet back into its four tiles.
-
-    The sheet is split into equal quadrants whatever its size, since an image
-    model rarely returns exactly the pixels it was sent; the tiles are resized
-    to `tile_px` when given.
-    """
-    im = _as_pil(sheet)
-    w, h = im.size
-    if w < 2 or h < 2:
-        raise ValueError(f"sheet too small to slice: {w}x{h}")
-    cw, ch = w // 2, h // 2
-    out: dict[str, Image.Image] = {}
-    for view, (col, row) in GRID_CELLS.items():
-        tile = im.crop((col * cw, row * ch, (col + 1) * cw, (row + 1) * ch))
-        if tile_px is not None and tile.size != (tile_px, tile_px):
-            tile = tile.resize((tile_px, tile_px), Image.Resampling.LANCZOS)
-        out[view] = tile
-    return out
-
-
-def collect_repainted_tiles(
-    views: Iterable[str],
-    sheet_path: str | Path | None = None,
-    tiles_dir: str | Path | None = None,
-    tile_px: int | None = None,
-) -> dict[str, Image.Image]:
-    """
-    Gather repainted tiles: from a repainted 2x2 sheet and/or per-view files.
-
-    Per-view files (`<view>_repainted.png` in `tiles_dir`) win over the sheet, so
-    a single view can be re-done and dropped in.  `bottom` is only ever a file.
-    """
-    found: dict[str, Image.Image] = {}
-    if sheet_path is not None:
-        sliced = slice_grid(Image.open(sheet_path), tile_px)
-        found.update({v: t for v, t in sliced.items() if v in set(views)})
-    if tiles_dir is not None:
-        for view in views:
-            p = Path(tiles_dir) / f"{view}_repainted.png"
-            if p.exists():
-                im = Image.open(p).convert("RGB")
-                if tile_px is not None and im.size != (tile_px, tile_px):
-                    im = im.resize((tile_px, tile_px), Image.Resampling.LANCZOS)
-                found[view] = im
-    return found
-
-
-# ---------------------------------------------------------------------------
 # Small morphology helpers (numpy only; no wrap-around)
 # ---------------------------------------------------------------------------
 
@@ -342,8 +233,6 @@ def inpaint_nearest(rgb: np.ndarray, known: np.ndarray, region: np.ndarray, max_
 
 
 def _to_float_rgb(img) -> np.ndarray:
-    if isinstance(img, Image.Image):
-        return np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
     arr = np.asarray(img)
     if arr.dtype == np.uint8:
         return arr[:, :, :3].astype(np.float32) / 255.0
@@ -374,57 +263,46 @@ def _flood(passable: np.ndarray, seeds: np.ndarray) -> np.ndarray:
     return seen.reshape(h, w)
 
 
-def _large_components(mask: np.ndarray, min_size: int) -> np.ndarray:
-    """Union of the 4-connected components of `mask` that have at least `min_size` pixels."""
-    h, w = mask.shape
-    flat = mask.ravel()
-    seen = np.zeros(flat.shape, dtype=bool)
-    keep = np.zeros(flat.shape, dtype=bool)
-    for start in np.flatnonzero(flat).tolist():
-        if seen[start]:
-            continue
-        seen[start] = True
-        comp = [start]
-        q = deque([start])
-        while q:
-            i = q.popleft()
-            y, x = divmod(i, w)
-            for j, ok in ((i - w, y > 0), (i + w, y < h - 1), (i - 1, x > 0), (i + 1, x < w - 1)):
-                if ok and flat[j] and not seen[j]:
-                    seen[j] = True
-                    comp.append(j)
-                    q.append(j)
-        if len(comp) >= min_size:
-            keep[comp] = True
-    return keep.reshape(h, w)
+def _border_connected(passable: np.ndarray) -> np.ndarray:
+    border = np.zeros(passable.shape, dtype=bool)
+    border[0, :] = border[-1, :] = True
+    border[:, 0] = border[:, -1] = True
+    return _flood(passable, border)
 
 
-def extract_foreground_mask(img, bg_thresh: float = 0.935, min_hole_frac: float = 0.00012) -> np.ndarray:
+def interior_holes(mask: np.ndarray) -> np.ndarray:
+    """Background pixels of a silhouette mask that are enclosed by the silhouette."""
+    return ~mask & ~_border_connected(~mask)
+
+
+def _whitish(rgb: np.ndarray, bg_thresh: float = 0.935) -> np.ndarray:
+    minc = rgb.min(axis=2)
+    return (minc >= bg_thresh) & ((rgb.max(axis=2) - minc) <= 0.06)
+
+
+def _white_cutouts(rgb: np.ndarray, ref_holes: np.ndarray) -> np.ndarray:
+    """
+    Whitish pixels of a view that show a real hole of the mesh.
+
+    A cutout may overlap the reference hole's edge by under 1% of the tile
+    (drawing tolerance); whitish paint anywhere else is hull.
+    """
+    if not ref_holes.any():
+        return np.zeros(ref_holes.shape, dtype=bool)
+    near = dilate(ref_holes, max(1, round(max(ref_holes.shape) / 128)))
+    return _flood(_whitish(rgb) & near, ref_holes)
+
+
+def extract_foreground_mask(img, mask_ref: np.ndarray) -> np.ndarray:
     """
     Boolean foreground (ship) mask of a repainted view on a white background.
 
-    Background is the whitish region connected to the image border, plus
-    *enclosed pure-white cutouts* (a hollow spoiler arch, wing struts) so those
-    are not mistaken for hull.  Warm ivory / off-white trim is deliberately not
-    pure white and stays foreground; tiny pure-white glints (smaller than
-    `min_hole_frac` of the image) are not treated as holes either.
+    Background is the whitish region connected to the image border, plus white
+    cutouts (a hollow spoiler arch, wing struts) where the Blender silhouette
+    `mask_ref` has an interior hole.  Any other enclosed white is painted hull.
     """
     rgb = _to_float_rgb(img)
-    h, w, _ = rgb.shape
-    minc = rgb.min(axis=2)
-    maxc = rgb.max(axis=2)
-    whiteish = (minc >= bg_thresh) & ((maxc - minc) <= 0.06)
-
-    border = np.zeros((h, w), dtype=bool)
-    border[0, :] = border[-1, :] = True
-    border[:, 0] = border[:, -1] = True
-    bg = _flood(whiteish, border & whiteish)
-
-    pure_white = (minc >= 0.972) & ((maxc - minc) <= 0.022) & ~bg
-    holes = _large_components(pure_white, max(4, int(min_hole_frac * h * w)))
-    if holes.any():
-        bg |= _flood(whiteish, holes)
-    return ~bg
+    return ~_border_connected(_whitish(rgb)) & ~_white_cutouts(rgb, interior_holes(mask_ref))
 
 
 def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
@@ -464,33 +342,50 @@ def warp_affine(arr: np.ndarray, tx: float, ty: float, sx: float, sy: float,
     return np.where(keep, sampled, fill_val)
 
 
-def register_to_mask(rgb: np.ndarray, mask_gen: np.ndarray, mask_ref: np.ndarray):
+#: Largest per-axis rescale registration may apply; more is a wrong silhouette, not drift.
+MIN_SCALE, MAX_SCALE = 0.75, 1.35
+
+
+def _shrink_mask(mask: np.ndarray, n: int) -> np.ndarray:
+    """Nearest-neighbour n x n copy of a mask."""
+    h, w = mask.shape
+    ys = ((np.arange(n) + 0.5) * h / n).astype(int)
+    xs = ((np.arange(n) + 0.5) * w / n).astype(int)
+    return mask[np.ix_(ys, xs)]
+
+
+def register_to_mask(rgb: np.ndarray, mask_ref: np.ndarray):
     """
     Snap a repainted view onto the exact Blender silhouette.
 
-    Finds (tx, ty, sx, sy) maximising the IoU of the warped generated mask with
-    `mask_ref` (coarse-to-fine search on a 256 px copy, bbox alignment as one of
-    the starting points) and applies it to the image.  Registration is dropped
-    when it does not improve the full-resolution IoU.
+    Finds (tx, ty, sx, sy) maximising the IoU of the warped outer silhouette with
+    that of `mask_ref` (coarse-to-fine search on a 256 px copy, bbox alignment as
+    one of the starting points) and applies it to the image.  Interior cutouts are
+    read after the warp, where they line up with the reference holes.  Registration
+    is dropped when it does not improve the full-resolution IoU.
 
     Returns (registered_rgb, registered_mask, metrics) with `raw_iou`,
     `registered_iou`, `tx_px`, `ty_px`, `sx`, `sy`.
     """
     h, w = mask_ref.shape
-    raw_iou = mask_iou(mask_gen, mask_ref)
+    ref_holes = interior_holes(mask_ref)
+    outer_ref = mask_ref | ref_holes
+    outer_gen = ~_border_connected(_whitish(rgb))
+    raw_mask = outer_gen & ~_white_cutouts(rgb, ref_holes)
+    raw_iou = mask_iou(raw_mask, mask_ref)
 
-    rx0, ry0, rx1, ry1 = _mask_bbox(mask_ref)
-    gx0, gy0, gx1, gy1 = _mask_bbox(mask_gen)
-    sx0 = (rx1 - rx0 + 1.0) / max(1.0, gx1 - gx0 + 1.0)
-    sy0 = (ry1 - ry0 + 1.0) / max(1.0, gy1 - gy0 + 1.0)
+    rx0, ry0, rx1, ry1 = _mask_bbox(outer_ref)
+    gx0, gy0, gx1, gy1 = _mask_bbox(outer_gen)
+    sx0 = min(MAX_SCALE, max(MIN_SCALE, (rx1 - rx0 + 1.0) / (gx1 - gx0 + 1.0)))
+    sy0 = min(MAX_SCALE, max(MIN_SCALE, (ry1 - ry0 + 1.0) / (gy1 - gy0 + 1.0)))
     cx, cy = 0.5 * w, 0.5 * h
     tx0 = 0.5 * (rx0 + rx1) - cx - (0.5 * (gx0 + gx1) - cx) * sx0
     ty0 = 0.5 * (ry0 + ry1) - cy - (0.5 * (gy0 + gy1) - cy) * sy0
 
     n = 256
     k = n / float(w)
-    ref_s = np.asarray(Image.fromarray(mask_ref.astype(np.uint8) * 255).resize((n, n), Image.Resampling.NEAREST)) > 127
-    gen_s = np.asarray(Image.fromarray(mask_gen.astype(np.uint8) * 255).resize((n, n), Image.Resampling.NEAREST), dtype=np.float32) / 255.0
+    ref_s = _shrink_mask(outer_ref, n)
+    gen_s = _shrink_mask(outer_gen, n).astype(np.float32)
 
     def score(p) -> float:
         tx, ty, sx, sy = p
@@ -509,7 +404,7 @@ def register_to_mask(rgb: np.ndarray, mask_gen: np.ndarray, mask_ref: np.ndarray
                 for sgn in (-1.0, 1.0):
                     cand = list(cur)
                     cand[idx] += sgn * st
-                    if idx >= 2 and not 0.75 <= cand[idx] <= 1.35:
+                    if idx >= 2 and not MIN_SCALE <= cand[idx] <= MAX_SCALE:
                         continue
                     v = score(cand)
                     if v > cur_iou + 1e-5:
@@ -519,11 +414,12 @@ def register_to_mask(rgb: np.ndarray, mask_gen: np.ndarray, mask_ref: np.ndarray
 
     tx, ty, sx, sy = cur
     reg_rgb = warp_affine(rgb, tx, ty, sx, sy, cx, cy, fill_val=1.0)
-    reg_mask = warp_affine(mask_gen.astype(np.float32), tx, ty, sx, sy, cx, cy, fill_val=0.0) > 0.5
+    reg_mask = warp_affine(outer_gen.astype(np.float32), tx, ty, sx, sy, cx, cy, fill_val=0.0) > 0.5
+    reg_mask &= ~_white_cutouts(reg_rgb, ref_holes)
     reg_iou = mask_iou(reg_mask, mask_ref)
     if reg_iou < raw_iou:
         tx, ty, sx, sy = 0.0, 0.0, 1.0, 1.0
-        reg_rgb, reg_mask, reg_iou = rgb.copy(), mask_gen.copy(), raw_iou
+        reg_rgb, reg_mask, reg_iou = rgb.copy(), raw_mask, raw_iou
 
     return reg_rgb, reg_mask, {
         "raw_iou": round(raw_iou, 4),
@@ -599,6 +495,7 @@ class ViewVerdict:
 @dataclass
 class GateReport:
     verdicts: dict[str, ViewVerdict] = field(default_factory=dict)
+    views_missing: list[str] = field(default_factory=list)  # exported views nobody repainted
 
     @property
     def passed(self) -> bool:
@@ -622,22 +519,36 @@ class GateReport:
             "failed_views": self.failed_views,
             "retry_views": self.retry_views,
             "fallback_views": self.fallback_views,
+            "views_missing": self.views_missing,
             "views": {n: vars(v).copy() for n, v in self.verdicts.items()},
         }
 
 
-def evaluate_gate(metrics: Mapping[str, Mapping], thresholds: Mapping[str, float] | None = None) -> GateReport:
+def resolve_thresholds(overrides: Mapping[str, float] | None = None) -> dict[str, float]:
+    """`DEFAULT_IOU_THRESHOLDS` with per-view overrides; rejects unknown views and values outside 0..1."""
+    limits = dict(DEFAULT_IOU_THRESHOLDS)
+    for view, value in (overrides or {}).items():
+        if view not in limits:
+            raise ValueError(f"unknown view {view!r} in IoU thresholds (expected one of {ALL_VIEWS})")
+        number = float(value)
+        if not (math.isfinite(number) and 0.0 <= number <= 1.0):
+            raise ValueError(f"IoU threshold for {view!r} must be within 0..1, got {value!r}")
+        limits[view] = number
+    return limits
+
+
+def evaluate_gate(metrics: Mapping[str, Mapping], thresholds: Mapping[str, float] | None = None,
+                  expected_views: Iterable[str] = ()) -> GateReport:
     """
     Pass/retry/fallback verdict per view from `register_to_mask` metrics.
 
     `thresholds` overrides `DEFAULT_IOU_THRESHOLDS` per view (partial dicts ok).
+    Views in `expected_views` without metrics are listed as missing.
     """
-    limits = dict(DEFAULT_IOU_THRESHOLDS)
-    if thresholds:
-        limits.update({k: float(v) for k, v in thresholds.items()})
-    report = GateReport()
+    limits = resolve_thresholds(thresholds)
+    report = GateReport(views_missing=[v for v in expected_views if v not in metrics])
     for view, m in metrics.items():
-        thr = limits.get(view, 0.94)
+        thr = limits[view]
         reg = float(m["registered_iou"])
         raw = float(m.get("raw_iou", reg))
         if reg >= thr:
@@ -662,56 +573,87 @@ class ProcessedView:
     metrics: dict
 
 
-def process_view(view: str, tile, mask_ref: np.ndarray, edge_dilate_px: int = 4) -> ProcessedView:
-    """Foreground extraction -> registration -> silhouette clipping for one view."""
-    rgb = _to_float_rgb(tile)
-    h, w = mask_ref.shape
-    if rgb.shape[:2] != (h, w):
-        rgb = np.asarray(Image.fromarray((rgb * 255).astype(np.uint8)).resize((w, h), Image.Resampling.LANCZOS),
-                         dtype=np.float32) / 255.0
-    mask_gen = extract_foreground_mask(rgb)
-    reg_rgb, reg_mask, metrics = register_to_mask(rgb, mask_gen, mask_ref)
-    clean, valid = clip_to_silhouette(reg_rgb, reg_mask, mask_ref, edge_dilate_px=edge_dilate_px)
+def process_view(view: str, tile, mask_ref: np.ndarray) -> ProcessedView:
+    """Foreground extraction -> registration -> silhouette clipping for one view (tile and mask same size)."""
+    reg_rgb, reg_mask, metrics = register_to_mask(_to_float_rgb(tile), mask_ref)
+    clean, valid = clip_to_silhouette(reg_rgb, reg_mask, mask_ref)
     return ProcessedView(view, clean, valid, reg_mask, metrics)
 
 
 # ---------------------------------------------------------------------------
-# Relief (depth) cues for the guides
+# Relief (depth + slope) cues for the guides
 # ---------------------------------------------------------------------------
 
+#: High-pass radii as fractions of the tile: crisp steps, gun housings.
+EDGE_SCALES = (1 / 170, 1 / 40)
+#: Widths, as fractions of the tile, up to which an enclosed opening counts as a recess.
+RECESS_SCALES = (0.12, 0.65)
+#: Depth difference (fraction of the hull's depth range) that already reads as strong relief.
+RELIEF_DEPTH = 0.03
+RAISED_GAIN = 0.35
+SLOPE_GAIN = 0.8
 
-def relief_from_depth(depth: np.ndarray, mask: np.ndarray, radius: int = 6) -> np.ndarray:
+
+def _slide_max(a: np.ndarray, k: int) -> np.ndarray:
+    """Maximum over every full k x k window; each side shrinks by k - 1."""
+    for _ in range(2):
+        n, s = a.shape[0] - k + 1, 1
+        while 2 * s <= k:
+            a = np.maximum(a[:-s], a[s:])
+            s *= 2
+        a = np.maximum(a[:n], a[k - s:k - s + n]).T
+    return a
+
+
+def recess_depth(depth: np.ndarray, width_px: int) -> np.ndarray:
     """
-    Signed relief map in [-1, 1] from a depth image (larger = nearer the camera):
-    negative where a pixel sits deeper than its surroundings (recessed engine
-    openings, visor wells), positive where it stands proud.  Zero off the hull.
+    How far each pixel sits below the surface around it, for openings narrower
+    than `width_px` (morphological closing minus depth).  The whole floor of an
+    opening gets its full depth; slopes and outer steps get zero.
     """
-    d = depth.astype(np.float32)
+    k = max(2, width_px)
+    padded = np.pad(depth, ((k - 1, k - 1), (k - 1, k - 1)))
+    return -_slide_max(-_slide_max(padded, k), k) - depth
+
+
+def relief_from_depth(depth: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """
+    Signed relief in [-1, 1] from a depth image (0 = farthest hull point, 1 =
+    nearest): negative where a pixel is recessed (engine openings, visor wells),
+    positive where it stands proud.  All scales follow the tile size.
+    """
+    res = max(mask.shape)
     m = mask.astype(np.float32)
-    # normalised blur so the background does not pollute the hull's rim
-    num = box_blur(d * m, radius)
-    den = np.maximum(box_blur(m, radius), 1e-4)
-    local = num / den
-    rel = (d - local) * m
-    peak = float(np.percentile(np.abs(rel[mask]), 99)) if mask.any() else 0.0
-    if peak < 1e-6:
-        return np.zeros_like(rel)
-    return np.clip(rel / peak, -1.0, 1.0)
+    d = depth.astype(np.float32) * m
+    total = np.zeros(mask.shape, dtype=np.float32)
+    for frac in EDGE_SCALES:
+        # normalised blur so the background does not pollute the hull's rim
+        radius = max(1, round(frac * res))
+        total += d - box_blur(d, radius) / np.maximum(box_blur(m, radius), 1e-4)
+    for frac in RECESS_SCALES:
+        total -= recess_depth(d, round(frac * res))
+    return np.tanh(total / RELIEF_DEPTH) * m
 
 
-def relief_image(relief: np.ndarray) -> Image.Image:
-    """8-bit grey view of a relief map (128 = flat)."""
-    return Image.fromarray((np.clip(relief * 0.5 + 0.5, 0, 1) * 255.0 + 0.5).astype(np.uint8), mode="L")
+def guide_relief(depth: np.ndarray, facing: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """
+    Relief map in [-1, 1] for a guide: depth relief plus a surface-slope term.
+
+    `facing` is n . view_dir of the visible surface, so a uniformly tilted panel
+    (a bridge visor) is darker than hull that faces the camera.
+    """
+    rel = relief_from_depth(depth, mask)
+    slope = np.sqrt(1.0 - np.clip(facing, 0.0, 1.0) ** 2)
+    return np.clip(np.where(rel < 0, rel, RAISED_GAIN * rel) - SLOPE_GAIN * slope, -1.0, 1.0) * mask
 
 
 def apply_relief_shading(guide_rgb: np.ndarray, relief: np.ndarray, mask: np.ndarray,
                          strength: float = 0.35) -> np.ndarray:
     """
-    Lightly bake relief into a guide (float RGB 0..1): recesses go darker,
-    raised edges a touch lighter.  The white background is left untouched.
+    Lightly bake a relief map into a guide (float RGB 0..1): recesses and slopes
+    go darker, raised edges a touch lighter.  The white background is untouched.
     """
-    gain = 1.0 + strength * np.where(relief < 0, relief, 0.35 * relief)
-    shaded = np.clip(guide_rgb * gain[:, :, None], 0.0, 1.0)
+    shaded = np.clip(guide_rgb * (1.0 + strength * relief[:, :, None]), 0.0, 1.0)
     return np.where(mask[:, :, None], shaded, guide_rgb).astype(np.float32)
 
 
@@ -722,20 +664,6 @@ def draw_inner_outline(rgb: np.ndarray, mask: np.ndarray, width_px: int = 2,
     out = rgb.copy()
     out[rim] = np.asarray(ink, dtype=out.dtype)
     return out
-
-
-# ---------------------------------------------------------------------------
-# Emissive accents
-# ---------------------------------------------------------------------------
-
-
-def cyan_emissive(rgb: np.ndarray) -> np.ndarray:
-    """Pull crisp bright cyan glow accents out of an albedo (float RGB -> float RGB)."""
-    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
-    w = (np.clip((b - r - 0.14) / 0.16, 0.0, 1.0)
-         * np.clip((g - 0.52) / 0.25, 0.0, 1.0)
-         * np.clip((b - 0.58) / 0.25, 0.0, 1.0))
-    return rgb * w[:, :, None]
 
 
 # ---------------------------------------------------------------------------
@@ -764,7 +692,7 @@ _VIEW_DETAIL = {
 
 #: Rules repeated in every prompt (sheet, single view and retry).
 SILHOUETTE_LOCK_RULES: tuple[str, ...] = (
-    "The attached image is an exact orthographic render of the 3D model. Its silhouette is law: "
+    "The first attached image is an exact orthographic render of the 3D model. Its silhouette is law: "
     "repaint INSIDE it, pixel for pixel on the outline.",
     "Do NOT move, resize, widen, narrow or reshape the silhouette, and do not add anything outside it.",
     "Do NOT override the stern engine width, the nose, wing span or any opening from the style reference; "
@@ -780,8 +708,14 @@ _STYLE_BLOCK = (
     "no photographic texture, no noise, no soft airbrushing."
 )
 
+_COUPLED_SHEET_BLOCK = (
+    "The second attached image is the already repainted 2x2 sheet of the SAME ship (top | side over "
+    "rear | front). Match its palette, trim, stripe colours, panel spacing and line weight so this view "
+    "belongs to the same ship. Never take the silhouette or layout from it."
+)
+
 _STYLE_REFERENCE_BLOCK = (
-    "A second image is a STYLE REFERENCE ONLY. Take its palette, line weight and material look from it. "
+    "The last attached image is a STYLE REFERENCE ONLY. Take its palette, line weight and material look from it. "
     "Never take its shape, proportions, engine width or any silhouette from it."
 )
 
@@ -799,15 +733,13 @@ def _common_tail(description: str, style_notes: str, has_style_reference: bool) 
     return lines
 
 
-def build_sheet_prompt(description: str = "", style_notes: str = "", has_style_reference: bool = False,
-                       views: Iterable[str] = GRID_VIEWS) -> str:
+def build_sheet_prompt(description: str = "", style_notes: str = "", has_style_reference: bool = False) -> str:
     """Prompt to repaint the whole coupled 2x2 sheet in one pass."""
-    views = [v for v in GRID_VIEWS if v in set(views)]
     layout = [
         "Repaint this 2x2 sheet of four orthographic views of ONE spaceship as a consistent toon illustration.",
         "Layout (each cell is one view of the same ship, keep every cell exactly where it is):",
     ]
-    for v in views:
+    for v in GRID_VIEWS:
         col, row = GRID_CELLS[v]
         pos = f"{'top' if row == 0 else 'bottom'}-{'left' if col == 0 else 'right'}"
         layout.append(f"- {pos}: {_VIEW_LABELS[v]}. {_VIEW_DETAIL[v]}")
@@ -818,12 +750,17 @@ def build_sheet_prompt(description: str = "", style_notes: str = "", has_style_r
 
 
 def build_view_prompt(view: str, description: str = "", style_notes: str = "", has_style_reference: bool = False) -> str:
-    """Prompt to repaint a single orthographic view."""
+    """
+    Prompt to repaint a single orthographic view so it matches the coupled sheet.
+
+    Attach the view's guide, the repainted 2x2 sheet, then the style reference if any.
+    """
     if view not in _VIEW_LABELS:
         raise ValueError(f"unknown view {view!r}")
     head = [
         f"Repaint this orthographic {_VIEW_LABELS[view]} of a spaceship as a toon illustration.",
         _VIEW_DETAIL[view],
+        _COUPLED_SHEET_BLOCK,
     ]
     return "\n".join(head + _common_tail(description, style_notes, has_style_reference))
 
@@ -837,22 +774,5 @@ def build_retry_prompt(view: str, verdict: ViewVerdict | None = None, descriptio
     else:
         why = (f"The previous attempt drifted away from the guide silhouette "
                f"(silhouette overlap {verdict.registered_iou:.2f}, needed {verdict.threshold:.2f}).")
-    return (f"{why} Stay strictly on the outline of the attached guide this time: copy its outline exactly "
+    return (f"{why} Stay strictly on the outline of the guide (the first image) this time: copy its outline exactly "
             f"and only paint inside it.\n{base}")
-
-
-# ---------------------------------------------------------------------------
-# Misc
-# ---------------------------------------------------------------------------
-
-_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
-
-
-def safe_stem(name: str) -> str:
-    """File-system safe stem for derived output names."""
-    return _SAFE_NAME.sub("_", name).strip("_") or "ship"
-
-
-def array_to_png(arr: np.ndarray) -> Image.Image:
-    """float 0..1 RGB (or L) -> 8-bit PIL image."""
-    return Image.fromarray((np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8))
