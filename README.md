@@ -29,7 +29,7 @@ Queue up as many pipelines as you want — background worker threads drain them 
 | NVIDIA driver | **580+** (CUDA 13.0 or newer) |
 | Docker | Docker Desktop (Windows) or Docker Engine (Linux) with GPU passthrough |
 | WSL 2 | Required on Windows for Docker with NVIDIA GPU support |
-| Blender | Included in the Docker image — nothing to install on the host. |
+| Blender | Included in the Docker image. Only the standalone [toon re-texturing tool](CLI_MANUAL.md#toon-re-texturing-from-orthographic-views-scriptstoon_orthopy) needs it on the host. |
 | Disk | **~50 GB** free for Docker image (~20 GB) + model weights (~29 GB) |
 
 **Windows users:** Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and enable the WSL 2 backend. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for GPU passthrough inside Docker.
@@ -88,13 +88,13 @@ cd quickymesh
 pip install -r requirements.txt
 ```
 
-The server, Blender, and ComfyUI all run inside Docker — nothing else is needed on the host.
+The server, Blender, and ComfyUI all run inside Docker — nothing else is needed on the host for the main pipeline.
 
 ---
 
 ## Docker setup
 
-The Docker container is the complete runtime — ComfyUI, the quickymesh API server, and Blender all run inside one image. Nothing else needs to be installed on the host beyond Python for the CLI client (`main.py`).
+The Docker container is the complete runtime — ComfyUI, the quickymesh API server, and Blender all run inside one image. The main pipeline needs nothing else on the host beyond Python for the CLI client (`main.py`).
 
 > **Time warning:** The first build downloads PyTorch, ComfyUI, model dependencies, and Blender. Expect **15–30 minutes** on a typical connection. Subsequent builds use the Docker layer cache and finish in seconds unless the Dockerfile changes.
 
@@ -432,7 +432,7 @@ PipelineState (state.json)   — Pydantic model, saved to disk after every mutat
 
 ## Further reading
 
-- [CLI_MANUAL.md](CLI_MANUAL.md) — full CLI user guide
+- [CLI_MANUAL.md](CLI_MANUAL.md) — full CLI user guide, including toon re-texturing (`scripts/toon_ortho.py`)
 - [API.md](API.md) — HTTP API reference for building frontends or integrations
 - [examples/prompts.md](examples/prompts.md) — sample descriptions that produce good results
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and PR workflow
