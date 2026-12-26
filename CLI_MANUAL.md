@@ -193,6 +193,53 @@ The status line updates whenever any per-image status changes. Press `q` + Enter
 
 ---
 
+## Toon re-texturing from orthographic views (`scripts/toon_ortho.py`)
+
+A standalone tool (it does not talk to the API server) that re-textures a symmetrised hull in a crisp 2D toon style. The hull is rendered from exact orthographic views, an image model repaints them, and the repainted views are locked back onto the mesh silhouette and projected onto the hull's UV atlas. Because every view comes from the 3D hull, guns, engine openings and trim line up, and there is no blank underside.
+
+Views: **top** (+Z), **side** (starboard +X, mirrored to port), **rear** (-Y), **front** (+Y) and optionally **bottom** (-Z). Convention: nose +Y, dorsal +Z, starboard +X (use `--yaw-deg` if your hull lies along X). The four main views are assembled into one coupled 2x2 sheet (`top | side` over `rear | front`) so panel lines, trim and stripes stay consistent across views. `bottom` is its own tile; leave it out and the belly comes from the fallback albedo.
+
+Needs Blender (`BLENDER_PATH` / `defaults.yaml`, or `--blender`), CPU only; a stock Blender install is enough. `export-guides` and `project-repainted` never need an API key.
+
+### 1. Export guides
+
+```bash
+python scripts/toon_ortho.py export-guides hull.fbx guides/ \
+    --albedo flat_albedo.png --include-bottom --description "wedge fighter"
+```
+
+Per view, in `guides/`: `<view>_guide.png` (flat colour on pure white), `<view>_mask.png` (exact silhouette), `<view>_relief.png` and `<view>_guide_shaded.png` (depth and surface-slope shading so recessed engine openings, gun housings and the sloped bridge visor are unmistakable), plus `ortho_rig.json`, `coupled_2x2_guide.png` and the silhouette-lock prompts `repaint_prompt_coupled_2x2.txt` / `repaint_prompt_<view>.txt`.
+
+### 2. Repaint
+
+**Free / external workflow:** feed `coupled_2x2_guide.png` and `repaint_prompt_coupled_2x2.txt` (plus an optional style-reference image, used for palette and line weight only) to any image tool, e.g. Nano Banana or Antigravity. Save the result as e.g. `repainted.png`. Redo a single drifted view (or paint the optional `bottom` tile) with its `repaint_prompt_<view>.txt`, attaching `<view>_guide_shaded.png` first and your repainted 2x2 sheet second so palette and trim still match (a style reference, if any, goes last). Save it as `<view>_repainted.png`.
+
+**Optional Gemini Flash inside quickymesh** (needs `GEMINI_API_KEY`; uses `gemini.model` from `defaults.yaml`):
+
+```bash
+python scripts/toon_ortho.py repaint-gemini guides/ repainted/ --style-ref concept.png --description "wedge fighter"
+```
+
+It repaints the sheet, slices it, checks every view against the IoU gate (below) and re-repaints only the views that drifted, up to `--max-retries` times (default 2), keeping the best-scoring attempt. Single-view calls also receive the repainted sheet as a palette and trim reference. Tiles are saved as they arrive, and earlier results in the output folder are cleared once the new sheet has arrived. The exit code is 2 if views still fail the gate. `repainted/` is then a valid `--repainted-dir`.
+
+### 3. Project
+
+```bash
+python scripts/toon_ortho.py project-repainted hull.fbx guides/ out/ \
+    --repainted-sheet repainted.png [--repainted-dir tiles/] \
+    --fallback-albedo flat_albedo.png [--crease-mask geo_crease.png]
+```
+
+Per-view `<view>_repainted.png` files in `--repainted-dir` override the same view in the sheet.
+
+For each view the tool extracts the foreground (enclosed white counts as a cutout only where the mesh silhouette really has a hole, such as a spoiler arch; white panels on solid hull stay hull), snaps it onto the Blender silhouette with a 2D translation + scale fit, clips it strictly to that silhouette (with a few pixels of edge inpainting so grazing texels never sample white; hull parts the repaint left out use the fallback albedo), then applies the **IoU quality gate**: registered IoU must be at least 0.94 for `top`/`side`/`bottom` and 0.88 for `rear`/`front` (override with `--thresholds '{"rear": 0.9}'`). Views that fail are not projected (their area uses the fallback albedo) and the exit code is 2; the outputs are still written, and the stats list the views to repaint as `gate.failed_views`. Exported views you did not supply also use the fallback albedo; they are listed on the console and as `gate.views_missing`, without changing the exit code.
+
+Passing views are projected with occlusion testing, X-symmetry for the side view and `|n.v|^p` weighting (`--angle-power`, default 6). The optional crease mask is composited only where projection confidence is low, so already-inked surfaces are not inked twice.
+
+Outputs in `out/`: `toon_albedo.png`, `toon_coverage_diag.png` (which view painted each texel; magenta = fallback), `toon_ortho_stats.json` (per-view raw and registered IoU, gate verdicts, UV coverage, dominant-view shares) and per-view `<view>_registered.png` / `<view>_align_debug.png`.
+
+---
+
 ## Tips
 
 - **Multiple pipelines:** You can queue up as many pipelines as you want. GPU-heavy tasks (FLUX, Trellis, ControlNet restyle) run one at a time via a VRAM arbiter, and each worker type (concept art / mesh / screenshots) processes one task at a time — so in practice pipelines run mostly serially on the GPU, with a little overlap between CPU-bound screenshots and GPU-bound generation. The CLI stays responsive throughout and surfaces whichever pipeline needs attention next.

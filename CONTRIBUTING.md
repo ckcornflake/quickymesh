@@ -51,7 +51,8 @@ python main.py
 
 ## Running tests
 
-The full suite is mocked — no GPU, ComfyUI, or external APIs required.
+No GPU, ComfyUI, or external APIs required: those are mocked. The toon ortho smoke
+tests run a real Blender if one is found and are skipped otherwise.
 
 ```bash
 python -m pytest tests/ -v
@@ -87,7 +88,7 @@ src/
   state.py            Pipeline state (Pydantic)
   config.py           Config loader (defaults.yaml + env overrides)
   ...
-tests/                Unit tests (all mocked)
+tests/                Unit tests (see "Running tests")
 docker/               Dockerfile, compose file, startup scripts, model downloader
 comfyui_workflows/    ComfyUI workflow JSONs (FLUX, Trellis, ControlNet)
 ```

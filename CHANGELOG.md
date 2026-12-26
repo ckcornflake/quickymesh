@@ -8,6 +8,10 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ### Added
 
+- `scripts/toon_ortho.py`: coupled 4/5-view mesh-locked orthographic toon re-texturing
+  (`export-guides`, `project-repainted`, optional `repaint-gemini`) with a 2x2 guide
+  sheet, silhouette-lock prompts, depth and slope shading cues and a per-view silhouette IoU gate.
+  See CLI_MANUAL.md.
 - `ship_class` (`fighter` / `destroyer` / `capital`) on pipelines, setting polygon
   budget, texture size and symmetry.
 - A high game-camera view in the mesh review renders.

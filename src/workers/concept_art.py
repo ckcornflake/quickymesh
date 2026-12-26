@@ -110,11 +110,16 @@ class GeminiConceptArtWorker(ConceptArtWorker):
         return self._extract_image_bytes(response)
 
     def modify_image(self, image_bytes: bytes, instruction: str) -> bytes:
+        return self.modify_images([image_bytes], instruction)
+
+    def modify_images(self, images: list[bytes], instruction: str) -> bytes:
+        """Edit/repaint with several input images (e.g. a guide plus a style reference)."""
         self._ensure_client()
         contents = [
-            self._types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
-            self._types.Part.from_text(text=instruction),
+            self._types.Part.from_bytes(data=img, mime_type="image/png")
+            for img in images
         ]
+        contents.append(self._types.Part.from_text(text=instruction))
         def _call():
             return self._client.models.generate_content(
                 model=self._model,
